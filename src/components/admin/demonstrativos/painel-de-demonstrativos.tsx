@@ -2,6 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import {
+  aoTrocarDeDono,
+  CAMPOS_DO_DOCUMENTO_VAZIOS,
+  type CamposDoDocumento,
+} from "@/lib/campos-do-demonstrativo";
+
 import { procurarClientes, type ClienteConhecido } from "@/components/admin/agenda/api";
 import {
   buscarEmpresas,
@@ -81,7 +87,31 @@ export function PainelDeDemonstrativos({ hoje }: { hoje: string }) {
 
   const [de, setDe] = useState("");
   const [ate, setAte] = useState(hoje);
-  const [valorHora, setValorHora] = useState("");
+  /**
+   * OS CAMPOS DO DOCUMENTO VIVEM JUNTOS, de propósito.
+   *
+   * Soltos, a limpeza esquecia um — foi assim que a cota de um mensalista
+   * passou a grudar no documento do cliente seguinte. Ver
+   * "src/lib/campos-do-demonstrativo.ts".
+   */
+  const [campos, setCampos] = useState<CamposDoDocumento>(
+    CAMPOS_DO_DOCUMENTO_VAZIOS,
+  );
+  const { valorHora, cotaHoras, totalAjustado, linhas } = campos;
+
+  function mudarCampo<C extends keyof CamposDoDocumento>(
+    campo: C,
+    valor: CamposDoDocumento[C],
+  ): void {
+    setCampos((atuais) => ({ ...atuais, [campo]: valor }));
+  }
+
+  /** As linhas extras mudam a partir das atuais, e não por um valor pronto. */
+  function mudarLinhas(
+    como: (atuais: LinhaExtra[]) => LinhaExtra[],
+  ): void {
+    setCampos((atuais) => ({ ...atuais, linhas: como(atuais.linhas) }));
+  }
   /**
    * HORAS INCLUSAS NA MENSALIDADE (Fase 16, Parte D).
    *
@@ -89,7 +119,6 @@ export function PainelDeDemonstrativos({ hoje }: { hoje: string }) {
    * desconto, tudo cobrado — e apagar o campo tem de valer, por isso ela
    * acompanha o mesmo controle de "ja sugerido" do preco.
    */
-  const [cotaHoras, setCotaHoras] = useState("");
   /**
    * Se o preço cadastrado do cliente já foi sugerido neste documento.
    *
@@ -98,8 +127,6 @@ export function PainelDeDemonstrativos({ hoje }: { hoje: string }) {
    * cliente para a tabela da sala.
    */
   const precoJaSugerido = useRef(false);
-  const [linhas, setLinhas] = useState<LinhaExtra[]>([]);
-  const [totalAjustado, setTotalAjustado] = useState("");
 
   const [previa, setPrevia] = useState<Demonstrativo | null>(null);
   const [salvo, setSalvo] = useState<Demonstrativo | null>(null);
@@ -222,12 +249,12 @@ export function PainelDeDemonstrativos({ hoje }: { hoje: string }) {
         // primeira vez. Quem não tem preço combinado deixa o campo vazio, e
         // o documento usa o valor de cada reserva.
         if (preco === undefined && resposta.demonstrativo.valorHora) {
-          setValorHora(resposta.demonstrativo.valorHora);
+          mudarCampo("valorHora", resposta.demonstrativo.valorHora);
         }
         // A cota do contrato aparece preenchida na primeira vez, pela mesma
         // razão: a equipe não precisa saber de cabeça o plano de cada um.
         if (cota === undefined && resposta.demonstrativo.cotaHoras) {
-          setCotaHoras(String(resposta.demonstrativo.cotaHoras));
+          mudarCampo("cotaHoras", String(resposta.demonstrativo.cotaHoras));
         }
       } catch (falha) {
         setPrevia(null);
@@ -255,10 +282,9 @@ export function PainelDeDemonstrativos({ hoje }: { hoje: string }) {
   function limparEscolha(): void {
     setSalvo(null);
     setPrevia(null);
-    setValorHora("");
     precoJaSugerido.current = false;
-    setLinhas([]);
-    setTotalAjustado("");
+    // O OBJETO INTEIRO volta ao início: não há campo avulso para esquecer.
+    setCampos(aoTrocarDeDono());
   }
 
   function escolherEmpresa(qual: EmpresaDoPainel | null): void {
@@ -492,7 +518,7 @@ export function PainelDeDemonstrativos({ hoje }: { hoje: string }) {
                 inputMode="decimal"
                 placeholder="deixe vazio"
                 value={valorHora}
-                onChange={(evento) => setValorHora(evento.target.value)}
+                onChange={(evento) => mudarCampo("valorHora", evento.target.value)}
                 dica="Só para quem paga um preço combinado, diferente da tabela. Em branco, vale o valor de cada reserva."
               />
               {/*
@@ -509,7 +535,7 @@ export function PainelDeDemonstrativos({ hoje }: { hoje: string }) {
                 min={1}
                 placeholder="deixe vazio"
                 value={cotaHoras}
-                onChange={(evento) => setCotaHoras(evento.target.value)}
+                onChange={(evento) => mudarCampo("cotaHoras", evento.target.value)}
                 dica="Vem do contrato do mensalista. Essas horas não são cobradas — só o que passar delas."
               />
             </div>
@@ -589,7 +615,7 @@ export function PainelDeDemonstrativos({ hoje }: { hoje: string }) {
                       maxLength={300}
                       placeholder="2 posições"
                       onChange={(evento) =>
-                        setLinhas((atuais) =>
+                        mudarLinhas((atuais) =>
                           atuais.map((l, i) =>
                             i === indice ? { ...l, descricao: evento.target.value } : l,
                           ),
@@ -604,7 +630,7 @@ export function PainelDeDemonstrativos({ hoje }: { hoje: string }) {
                       placeholder="940,00"
                       value={linha.valor}
                       onChange={(evento) =>
-                        setLinhas((atuais) =>
+                        mudarLinhas((atuais) =>
                           atuais.map((l, i) =>
                             i === indice ? { ...l, valor: evento.target.value } : l,
                           ),
@@ -616,7 +642,7 @@ export function PainelDeDemonstrativos({ hoje }: { hoje: string }) {
                     largura="conteudo"
                     aparencia="texto"
                     onClick={() =>
-                      setLinhas((atuais) => atuais.filter((_, i) => i !== indice))
+                      mudarLinhas((atuais) => atuais.filter((_, i) => i !== indice))
                     }
                   >
                     Tirar
@@ -630,7 +656,7 @@ export function PainelDeDemonstrativos({ hoje }: { hoje: string }) {
               aparencia="secundario"
               className="mt-2"
               onClick={() =>
-                setLinhas((atuais) => [...atuais, { descricao: "", valor: "" }])
+                mudarLinhas((atuais) => [...atuais, { descricao: "", valor: "" }])
               }
             >
               + linha
@@ -695,7 +721,7 @@ export function PainelDeDemonstrativos({ hoje }: { hoje: string }) {
                       inputMode="decimal"
                       placeholder={(totalCalculado / 100).toFixed(2)}
                       value={totalAjustado}
-                      onChange={(evento) => setTotalAjustado(evento.target.value)}
+                      onChange={(evento) => mudarCampo("totalAjustado", evento.target.value)}
                     />
                   </div>
                   <p className="pb-3 text-sm text-text-secondary">
