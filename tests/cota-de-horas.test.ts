@@ -25,7 +25,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { criarReservaNaRecepcao } from "@/lib/agenda-admin";
-import { buscar, montarDoPeriodo, salvar } from "@/lib/demonstrativos";
+import { buscar, listar, montarDoPeriodo, salvar } from "@/lib/demonstrativos";
 import { criarContrato } from "@/lib/financeiro";
 import { instanteDe } from "@/lib/tempo";
 
@@ -655,5 +655,104 @@ describe("na empresa, vale o contrato vigente e não o mais novo", () => {
     expect(feito.dados.cotaHoras).toBe(10);
     // 5 horas usadas contra cota de 10: nada a cobrar.
     expect(feito.dados.horasCobradas).toBe(0);
+  });
+});
+
+/**
+ * A LISTA E O DOCUMENTO TÊM DE DIZER O MESMO (revisão de 01/12/2026, achado 3).
+ *
+ * A seção "Já emitidos" da tela mostra o total de cada documento — e ela o
+ * RECALCULAVA por conta própria, sem aplicar a cota congelada. O documento
+ * aplicava. Resultado: o PDF que o cliente recebeu dizia um valor e a lista ao
+ * lado dizia outro, maior.
+ *
+ * ISTO É A DOENÇA QUE O PROJETO MAIS PERSEGUE: duas contas paralelas do mesmo
+ * número. E a lição já registrada é que teste olhando um lado só não a pega —
+ * por isso aqui se comparam OS DOIS LADOS, nunca um valor escrito à mão.
+ */
+describe("a lista concorda com o documento aberto", () => {
+  it("com cota, o total da lista é o mesmo do documento", async () => {
+    await reserva("2026-09-15", "09:00", 5);
+    await reserva("2026-09-16", "09:00", 5);
+    await contratoComCota(6);
+
+    const montado = await montarDoPeriodo({ clienteId, de: DE, ate: ATE });
+    if (!montado.ok) throw new Error("deveria montar");
+
+    const guardado = await salvar({
+      clienteId,
+      de: DE,
+      ate: ATE,
+      cotaHoras: montado.dados.cotaHoras,
+      linhasExtras: [],
+      totalAjustado: null,
+      // Nao mexe no preco combinado do cliente: aqui o assunto e outro.
+      lembrarPreco: false,
+    });
+    if (!guardado.ok) throw new Error("deveria salvar");
+
+    const documento = await buscar(guardado.dados.id!);
+    const naLista = (await listar({ clienteId })).find(
+      (linha) => linha.id === guardado.dados.id,
+    );
+
+    expect(documento).not.toBeNull();
+    expect(naLista).toBeDefined();
+    // A cota precisa estar valendo, senão o teste passaria por acidente.
+    expect(documento!.cotaHoras).toBe(6);
+    expect(documento!.horasCobradas).toBe(4);
+    expect(naLista!.totalCentavos).toBe(documento!.totalCentavos);
+  });
+
+  it("sem cota, continuam iguais — o caminho de sempre não mudou", async () => {
+    await reserva("2026-09-15", "09:00", 3);
+
+    const guardado = await salvar({
+      clienteId,
+      de: DE,
+      ate: ATE,
+      linhasExtras: [{ descricao: "Impressões", valor: "12,00" }],
+      totalAjustado: null,
+      // Nao mexe no preco combinado do cliente: aqui o assunto e outro.
+      lembrarPreco: false,
+    });
+    if (!guardado.ok) throw new Error("deveria salvar");
+
+    const documento = await buscar(guardado.dados.id!);
+    const naLista = (await listar({ clienteId })).find(
+      (linha) => linha.id === guardado.dados.id,
+    );
+
+    expect(documento!.cotaHoras).toBeNull();
+    expect(naLista!.totalCentavos).toBe(documento!.totalCentavos);
+  });
+
+  /**
+   * O total escrito à mão (renegociação) manda nos dois lados, e já mandava.
+   * Fica aqui para a correção não o atropelar.
+   */
+  it("com total ajustado, os dois seguem o número escrito", async () => {
+    await reserva("2026-09-15", "09:00", 5);
+    await contratoComCota(2);
+
+    const guardado = await salvar({
+      clienteId,
+      de: DE,
+      ate: ATE,
+      cotaHoras: 2,
+      linhasExtras: [],
+      // A tela converte a virgula antes de enviar; aqui vai como o servidor recebe.
+      totalAjustado: "900.00",
+      lembrarPreco: false,
+    });
+    if (!guardado.ok) throw new Error("deveria salvar");
+
+    const documento = await buscar(guardado.dados.id!);
+    const naLista = (await listar({ clienteId })).find(
+      (linha) => linha.id === guardado.dados.id,
+    );
+
+    expect(naLista!.totalCentavos).toBe(90000);
+    expect(naLista!.totalCentavos).toBe(documento!.totalCentavos);
   });
 });

@@ -751,19 +751,34 @@ export async function salvar(entrada: {
 }
 
 /** Um demonstrativo salvo, com as contas refeitas a partir do que foi congelado. */
-export async function buscar(id: string): Promise<Demonstrativo | null> {
-  const linha = await prisma.demonstrativo.findUnique({
-    where: { id },
-    include: {
-      cliente: { select: { nome: true } },
-      empresa: { select: { nome: true } },
-    },
-  });
-
-  if (!linha) {
-    return null;
-  }
-
+/**
+ * A LINHA DO BANCO VIRA O DOCUMENTO.
+ *
+ * Existe como função própria porque DOIS lugares precisam dela: abrir um
+ * documento e listar os já emitidos. Até 01/12/2026 a lista fazia a própria
+ * conta do total — e ela não aplicava a cota congelada, então o PDF que o
+ * cliente recebeu dizia R$ 160,00 e a lista ao lado dizia R$ 400,00.
+ *
+ * Duas contas paralelas do mesmo número é a doença que este projeto já teve
+ * várias vezes. Agora há uma só: quem quiser o total de um documento monta o
+ * documento.
+ */
+function documentoDaLinha(linha: {
+  id: string;
+  clienteId: string | null;
+  empresaId: string | null;
+  cliente: { nome: string } | null;
+  empresa: { nome: string } | null;
+  de: Date;
+  ate: Date;
+  valorHora: Prisma.Decimal | null;
+  cotaHoras: number | null;
+  emporio: Prisma.JsonValue;
+  itens: Prisma.JsonValue;
+  linhasExtras: Prisma.JsonValue;
+  totalAjustado: Prisma.Decimal | null;
+  enviadoEm: Date | null;
+}): Demonstrativo {
   return montar({
     id: linha.id,
     clienteId: linha.clienteId,
@@ -776,10 +791,10 @@ export async function buscar(id: string): Promise<Demonstrativo | null> {
     // e dos itens congelados: guardar a quebra tambem criaria duas fontes do
     // mesmo numero, e um dia as duas discordariam.
     cotaHoras: linha.cotaHoras,
+    emporio: (linha.emporio as unknown as LinhaDoEmporio | null) ?? null,
     // Os demonstrativos emitidos antes de o valor por hora virar opcional
     // nao guardam o valor de cada reserva. Eles sempre tem preco combinado,
     // entao o zero aqui nunca e somado — esta so para o tipo fechar.
-    emporio: (linha.emporio as unknown as LinhaDoEmporio | null) ?? null,
     itens: (linha.itens as unknown as ItemDoDemonstrativo[]).map((item) => ({
       ...item,
       valorCentavos: item.valorCentavos ?? 0,
@@ -788,6 +803,18 @@ export async function buscar(id: string): Promise<Demonstrativo | null> {
     totalAjustado: linha.totalAjustado?.toFixed(2) ?? null,
     enviadoEm: linha.enviadoEm,
   });
+}
+
+export async function buscar(id: string): Promise<Demonstrativo | null> {
+  const linha = await prisma.demonstrativo.findUnique({
+    where: { id },
+    include: {
+      cliente: { select: { nome: true } },
+      empresa: { select: { nome: true } },
+    },
+  });
+
+  return linha ? documentoDaLinha(linha) : null;
 }
 
 export type DemonstrativoNaLista = {
@@ -820,32 +847,23 @@ export async function listar(dono?: {
   });
 
   return linhas.map((linha) => {
-    const extras = linha.linhasExtras as unknown as LinhaExtra[];
-    const itens = linha.itens as unknown as ItemDoDemonstrativo[];
-
-    // Os mesmos dois caminhos do "montar": preco combinado x horas, ou a
-    // soma do valor congelado em cada reserva.
-    const valorDasHoras = linha.valorHora
-      ? Math.round(emCentavos(linha.valorHora.toFixed(2)) * Number(linha.horas))
-      : itens.reduce((soma, item) => soma + (item.valorCentavos ?? 0), 0);
-
-    const emporio = linha.emporio as unknown as LinhaDoEmporio | null;
-
-    const calculado =
-      valorDasHoras +
-      extras.reduce((soma, extra) => soma + emCentavos(extra.valor || "0"), 0) +
-      (emporio?.valorCentavos ?? 0);
+    // O TOTAL SAI DO PROPRIO DOCUMENTO, e nao de uma conta paralela aqui.
+    //
+    // Ate 01/12/2026 esta funcao recalculava o valor das horas por conta
+    // propria e NAO aplicava a cota congelada: o PDF que o cliente recebeu
+    // dizia R$ 160,00 e esta lista, ao lado, dizia R$ 400,00. A lista e onde
+    // a equipe olha para responder "quanto a Toca pagou em outubro" — dois
+    // numeros ali derrubam a confianca no painel inteiro.
+    const documento = documentoDaLinha(linha);
 
     return {
-      id: linha.id,
-      clienteNome: linha.cliente?.nome ?? linha.empresa?.nome ?? "(sem dono)",
-      de: linha.de.toISOString().slice(0, 10),
-      ate: linha.ate.toISOString().slice(0, 10),
-      horas: Number(linha.horas),
-      totalCentavos: linha.totalAjustado
-        ? emCentavos(linha.totalAjustado.toFixed(2))
-        : calculado,
-      enviadoEm: linha.enviadoEm,
+      id: documento.id as string,
+      clienteNome: documento.clienteNome,
+      de: documento.de,
+      ate: documento.ate,
+      horas: documento.horas,
+      totalCentavos: documento.totalCentavos,
+      enviadoEm: documento.enviadoEm,
     };
   });
 }
