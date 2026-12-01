@@ -65,8 +65,8 @@ export function AbaDeAcoes({ veOFinanceiro }: { veOFinanceiro: boolean }) {
         titulo="O que a equipe fez"
         descricao={
           veOFinanceiro
-            ? "Exclusões de reserva, mudanças de status feitas à mão e exclusões de lançamento, da mais recente para a mais antiga."
-            : "Exclusões de reserva e mudanças de status feitas à mão, da mais recente para a mais antiga."
+            ? "Exclusões de reserva, mudanças de status feitas à mão, recebimentos desfeitos e exclusões de lançamento — da mais recente para a mais antiga."
+            : "Exclusões de reserva, mudanças de status feitas à mão e recebimentos desfeitos — da mais recente para a mais antiga."
         }
       >
         {acoes.length === 0 ? (

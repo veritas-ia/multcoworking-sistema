@@ -1,0 +1,21 @@
+-- DESFAZER O RECEBIMENTO DE UMA RESERVA GANHOU TIPO PROPRIO (01/12/2026).
+--
+-- Ela era gravada como 'LANCAMENTO_EXCLUIDO', o mesmo tipo da exclusao de uma
+-- conta a pagar. Desde que o historico de acoes passou a respeitar o nivel de
+-- acesso, isso tirava da recepcionista a prova do PROPRIO trabalho: "Recebi no
+-- balcao" e liberado para quem nao ve o Financeiro, ela desfazia o recebimento
+-- e o registro nao aparecia para ela — sem erro nenhum.
+--
+-- Os dois nao podem voltar a ser um so: o resumo da exclusao de lancamento
+-- carrega o lado (entrada ou saida), a categoria e o fornecedor, que e
+-- justamente o que o nivel de acesso esconde. O desta leva o valor DA RESERVA,
+-- que a recepcionista ja ve na agenda.
+--
+-- O valor novo do enum vai numa migracao PROPRIA: o Postgres nao deixa USAR um
+-- valor de enum na mesma transacao em que ele e criado.
+--
+-- AS LINHAS ANTIGAS NAO SAO RECLASSIFICADAS, e isso e decisao: o que esta
+-- gravado e o que aconteceu de verdade naquele dia, e reescrever evidencia e
+-- exatamente o que este historico existe para impedir. Em producao nao ha
+-- nenhuma — a tabela de lancamentos nasce vazia no deploy da versao 2.0.
+ALTER TYPE "TipoDeAcao" ADD VALUE IF NOT EXISTS 'RECEBIMENTO_DESFEITO';

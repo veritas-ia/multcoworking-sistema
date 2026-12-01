@@ -1461,7 +1461,15 @@ export async function desfazerRecebimentoDaReserva(entrada: {
 
   await prisma.$transaction(async (tx) => {
     await registrarAcao(tx, {
-      tipo: TipoDeAcao.LANCAMENTO_EXCLUIDO,
+      /*
+       * TIPO PROPRIO, e nao LANCAMENTO_EXCLUIDO (01/12/2026).
+       *
+       * Esta e acao de RECEPCAO: "Recebi no balcao" e liberado para quem nao
+       * ve o Financeiro, por decisao do dono — e a recepcionista precisa
+       * continuar vendo a prova do proprio trabalho no historico. Gravada
+       * como exclusao de lancamento, ela sumia da lista DELA, sem erro nenhum.
+       */
+      tipo: TipoDeAcao.RECEBIMENTO_DESFEITO,
       resumo,
       dados: {
         id: alvo.id,

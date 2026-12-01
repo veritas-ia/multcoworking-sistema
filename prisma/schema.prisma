@@ -157,6 +157,11 @@ enum TipoDeAcao {
   /// registro aqui e a unica prova de que ele existiu, e sem ela ninguem
   /// explicaria por que o caixa de um mes fechado mudou.
   LANCAMENTO_EXCLUIDO
+
+  /// A recepcao desfez o "Recebi no balcao" de uma reserva. TIPO PROPRIO, e
+  /// nao LANCAMENTO_EXCLUIDO: esta e acao de RECEPCAO, e quem nao ve o
+  /// Financeiro precisa continuar vendo a prova do proprio trabalho.
+  RECEBIMENTO_DESFEITO
 }
 
 enum TipoOcupacao {

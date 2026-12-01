@@ -50,6 +50,11 @@ export const AREA_DA_ACAO: Record<TipoDeAcao, "agenda" | "financeiro"> = {
   // destas duas tiraria da equipe a prova do proprio trabalho.
   [TipoDeAcao.RESERVA_EXCLUIDA]: "agenda",
   [TipoDeAcao.RESERVA_STATUS_ALTERADO]: "agenda",
+  // Desfazer o "Recebi no balcao" tambem e trabalho de RECEPCAO: a rota do
+  // recebimento e liberada para quem nao ve o Financeiro, por decisao do dono
+  // — e a recepcionista precisa ver a prova do que ela mesma fez. O resumo
+  // leva o valor DA RESERVA, que ela ja ve na agenda, e nada do caixa.
+  [TipoDeAcao.RECEBIMENTO_DESFEITO]: "agenda",
   // O resumo desta carrega o lado, o valor, a categoria e o fornecedor.
   [TipoDeAcao.LANCAMENTO_EXCLUIDO]: "financeiro",
 };

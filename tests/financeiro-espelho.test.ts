@@ -36,6 +36,7 @@ import {
 import {
   desfazerRecebimentoDaReserva,
   desvincular,
+  excluirLancamento,
   listarLancamentos,
   registrarRecebimentoDaReserva,
   resumir,
@@ -268,7 +269,7 @@ describe("a reserva NÃO vira lançamento sozinha", () => {
 
     const acoes = await listarAcoes({
       acessoFinanceiro: true,
-      tipo: TipoDeAcao.LANCAMENTO_EXCLUIDO,
+      tipo: TipoDeAcao.RECEBIMENTO_DESFEITO,
     });
     const nossa = acoes.find((acao) => acao.usuarioNome === ZZ);
 
@@ -276,6 +277,69 @@ describe("a reserva NÃO vira lançamento sozinha", () => {
     expect(nossa?.resumo).toContain("Recebimento desfeito");
     // O motivo é escrito pelo sistema: aqui o "por quê" é a ação em si.
     expect(nossa?.motivo).toBe("recebimento desfeito na agenda");
+  });
+
+  /**
+   * DESFAZER O RECEBIMENTO É AÇÃO DA RECEPÇÃO, e não do financeiro.
+   *
+   * "Recebi no balcão" é liberado para quem NÃO vê o Financeiro — decisão do
+   * dono: é a recepcionista quem recebe o dinheiro no balcão. Desfazer, então,
+   * também é dela.
+   *
+   * O DEFEITO QUE ISTO FECHA: a ação era gravada como LANCAMENTO_EXCLUIDO, o
+   * mesmo tipo da exclusão de uma conta a pagar. Desde que o histórico passou
+   * a respeitar o nível de acesso, isso tirava da recepcionista a prova do
+   * PRÓPRIO trabalho — ela desfazia o recebimento e o registro não aparecia
+   * para ela, sem erro nenhum.
+   *
+   * O resumo dela não vaza nada do caixa: leva o valor DA RESERVA, que a
+   * recepcionista já vê na agenda, e não categoria nem fornecedor.
+   */
+  it("a recepcionista sem acesso ao financeiro vê o recebimento que ela desfez", async () => {
+    const reservaId = await reserva();
+    await registrarRecebimentoDaReserva({ reservaId, operador });
+    await desfazerRecebimentoDaReserva({ reservaId, operador });
+
+    const dela = (await listarAcoes({ acessoFinanceiro: false })).filter(
+      (acao) => acao.usuarioNome === ZZ,
+    );
+
+    expect(dela).toHaveLength(1);
+    expect(dela[0]?.tipo).toBe(TipoDeAcao.RECEBIMENTO_DESFEITO);
+    expect(dela[0]?.resumo).toContain("Recebimento desfeito");
+  });
+
+  /**
+   * E A EXCLUSÃO DE CONTA CONTINUA ESCONDIDA DELA.
+   *
+   * Os dois tipos não podem voltar a ser um só: é o resumo da exclusão de
+   * lançamento que carrega o lado, a categoria e o fornecedor.
+   */
+  it("mas a exclusão de um lançamento continua fora da lista dela", async () => {
+    const reservaId = await reserva();
+    const recebido = await registrarRecebimentoDaReserva({ reservaId, operador });
+    if (!recebido.ok) throw new Error(recebido.falha.motivo);
+
+    // A linha deixa de ser espelho e passa a poder ser excluída.
+    await bancoDeTeste.reserva.delete({ where: { id: reservaId } });
+
+    const excluido = await excluirLancamento({
+      id: recebido.dados.id,
+      motivo: "lancei no cliente errado",
+      operador,
+    });
+    if (!excluido.ok) throw new Error(excluido.falha.motivo);
+
+    const dela = (await listarAcoes({ acessoFinanceiro: false })).filter(
+      (acao) => acao.usuarioNome === ZZ,
+    );
+    expect(dela).toHaveLength(0);
+
+    const daGestao = (await listarAcoes({ acessoFinanceiro: true })).filter(
+      (acao) => acao.usuarioNome === ZZ,
+    );
+    expect(daGestao).toHaveLength(1);
+    expect(daGestao[0]?.tipo).toBe(TipoDeAcao.LANCAMENTO_EXCLUIDO);
   });
 
   /**
