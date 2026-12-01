@@ -73,6 +73,7 @@ async function limpar(): Promise<void> {
     },
   });
   await bancoDeTeste.usuario.deleteMany({ where: { usuario: USUARIO } });
+  await bancoDeTeste.empresa.deleteMany({ where: { nome: { startsWith: ZZ } } });
 }
 
 beforeEach(async () => {
@@ -119,13 +120,17 @@ async function reserva(dia: string, hora: string, horas: number): Promise<void> 
 }
 
 /** Um contrato com cota, para o demonstrativo achar sozinho. */
-async function contratoComCota(cotaHoras: number): Promise<void> {
+async function contratoComCota(
+  cotaHoras: number,
+  vigencia?: { inicio?: string; fim?: string | null; clienteId?: string },
+): Promise<void> {
   const feito = await criarContrato({
-    clienteId,
+    clienteId: vigencia?.clienteId ?? clienteId,
     valorMensal: "2400,00",
     diaVencimento: 10,
     cotaHoras,
-    inicio: "2026-01-01",
+    inicio: vigencia?.inicio ?? "2026-01-01",
+    ...(vigencia?.fim ? { fim: vigencia.fim } : {}),
   });
 
   if (!feito.ok) throw new Error(feito.falha.motivo);
@@ -534,5 +539,121 @@ describe("a soma continua em centavos", () => {
     expect(comCota.dados.valorDasHorasCentavos).toBe(total - primeira);
     // E o número é inteiro: centavo não tem fração.
     expect(Number.isInteger(comCota.dados.valorDasHorasCentavos)).toBe(true);
+  });
+});
+
+/**
+ * A VIGÊNCIA DO CONTRATO (revisão de 01/12/2026, achado 2).
+ *
+ * O comentário de "cotaDoContrato" sempre disse que VIGENTE é "valia no FIM
+ * do período cobrado, e não hoje" — e o código não olhava data nenhuma.
+ * Filtrava só "ativo", e ENCERRAR um contrato é pôr data de fim, mantendo
+ * ativo=true (decisão da Parte C: encerrar não apaga, para as cobranças já
+ * geradas ficarem no caixa).
+ *
+ * O ESTRAGO É DINHEIRO QUE DEIXA DE SER COBRADO: o contrato terminou em
+ * março, o cliente virou avulso, e o documento de setembro continuava
+ * presenteando as 15 horas do plano que ele não tem mais. O documento sai
+ * coerente consigo mesmo, e ninguém descobre olhando a tela.
+ */
+describe("a cota só vale se o contrato valia no período", () => {
+  it("contrato ENCERRADO antes do período não desconta nada", async () => {
+    await reserva("2026-09-15", "09:00", 2);
+    // Terminou em março; o documento é de setembro a outubro.
+    await contratoComCota(15, { inicio: "2026-01-01", fim: "2026-03-31" });
+
+    const feito = await montarDoPeriodo({ clienteId, de: DE, ate: ATE });
+
+    if (!feito.ok) throw new Error("deveria montar");
+
+    expect(feito.dados.cotaHoras).toBeNull();
+    expect(feito.dados.horasCobradas).toBe(2);
+  });
+
+  it("contrato que só COMEÇA depois do período não desconta nada", async () => {
+    await reserva("2026-09-15", "09:00", 2);
+    // O cliente virou mensalista em dezembro; o documento é de setembro.
+    await contratoComCota(15, { inicio: "2026-12-01" });
+
+    const feito = await montarDoPeriodo({ clienteId, de: DE, ate: ATE });
+
+    if (!feito.ok) throw new Error("deveria montar");
+
+    expect(feito.dados.cotaHoras).toBeNull();
+    expect(feito.dados.horasCobradas).toBe(2);
+  });
+
+  /**
+   * O contrato ainda aberto (sem data de fim) é o caso normal, e precisa
+   * continuar valendo — senão a correção teria trocado um defeito por outro.
+   */
+  it("contrato aberto continua descontando", async () => {
+    await reserva("2026-09-15", "09:00", 2);
+    await contratoComCota(15, { inicio: "2026-01-01" });
+
+    const feito = await montarDoPeriodo({ clienteId, de: DE, ate: ATE });
+
+    if (!feito.ok) throw new Error("deveria montar");
+
+    expect(feito.dados.cotaHoras).toBe(15);
+    expect(feito.dados.horasCobradas).toBe(0);
+  });
+
+  /**
+   * A FRONTEIRA: o contrato terminou DENTRO do período cobrado.
+   *
+   * Ele valia quando as horas foram usadas, então a cota conta. "Valia no fim
+   * do período" é a regra escrita; este teste trava o caso em que o fim do
+   * contrato cai no meio dele.
+   */
+  it("contrato encerrado no último dia do período ainda desconta", async () => {
+    await reserva("2026-09-15", "09:00", 2);
+    await contratoComCota(15, { inicio: "2026-01-01", fim: ATE });
+
+    const feito = await montarDoPeriodo({ clienteId, de: DE, ate: ATE });
+
+    if (!feito.ok) throw new Error("deveria montar");
+
+    expect(feito.dados.cotaHoras).toBe(15);
+  });
+});
+
+/**
+ * O CAMINHO DA EMPRESA, que é onde a ordem enganava.
+ *
+ * A empresa pode ter o contrato no nome de um funcionário, e a consulta pega
+ * "o que começou por último". Com dois contratos — um antigo e vigente, outro
+ * mais novo e JÁ ENCERRADO —, a ordem sozinha escolhia o encerrado, e a
+ * empresa perdia a cota que ainda tem direito.
+ */
+describe("na empresa, vale o contrato vigente e não o mais novo", () => {
+  it("ignora o contrato encerrado e usa o que ainda vale", async () => {
+    await reserva("2026-09-15", "09:00", 5);
+
+    const empresa = await bancoDeTeste.empresa.create({
+      data: { nome: `${ZZ} Imobiliária` },
+      select: { id: true },
+    });
+
+    // O funcionário que reservou passa a ser da empresa.
+    await bancoDeTeste.cliente.update({
+      where: { id: clienteId },
+      data: { empresaId: empresa.id },
+    });
+
+    // O contrato ANTIGO, ainda aberto: é este que vale.
+    await contratoComCota(10, { inicio: "2026-01-01" });
+
+    // Um contrato MAIS NOVO no nome do mesmo funcionário, já encerrado em
+    // março. Pela ordem "começou por último", era este que vencia.
+    await contratoComCota(15, { inicio: "2026-02-01", fim: "2026-03-31" });
+
+    const feito = await montarDoPeriodo({ empresaId: empresa.id, de: DE, ate: ATE });
+
+    if (!feito.ok) throw new Error("deveria montar");
+
+    expect(feito.dados.cotaHoras).toBe(10);
+    // 5 horas usadas contra cota de 10: nada a cobrar.
+    expect(feito.dados.horasCobradas).toBe(0);
   });
 });

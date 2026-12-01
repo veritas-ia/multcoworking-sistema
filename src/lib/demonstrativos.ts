@@ -276,7 +276,7 @@ export async function montarDoPeriodo(entrada: {
    */
   const cotaHoras =
     entrada.cotaHoras === undefined
-      ? await cotaDoContrato(alvo)
+      ? await cotaDoContrato(alvo, entrada.ate)
       : entrada.cotaHoras && entrada.cotaHoras > 0
         ? entrada.cotaHoras
         : null;
@@ -875,26 +875,61 @@ export async function marcarEnviado(id: string): Promise<void> {
  * VIGENTE é "valia no FIM do período cobrado", e não hoje: emitir em dezembro
  * o documento de outubro tem de usar a cota que valia em outubro.
  */
-async function cotaDoContrato(alvo: {
-  clienteId: string | null;
-  empresaId: string | null;
-}): Promise<number | null> {
+async function cotaDoContrato(
+  alvo: {
+    clienteId: string | null;
+    empresaId: string | null;
+  },
+  /**
+   * O ÚLTIMO dia do período cobrado, "AAAA-MM-DD".
+   *
+   * É ele que decide a vigência, e não "hoje": emitir em dezembro o documento
+   * de outubro tem de usar a cota que valia em outubro.
+   */
+  ate: string,
+): Promise<number | null> {
+  // Coluna DATE, lida em UTC — mesma convenção do resto do financeiro.
+  const fimDoPeriodo = new Date(`${ate}T00:00:00.000Z`);
+
   const contrato = await prisma.contratoMensal.findFirst({
     where: {
       ativo: true,
       cotaHoras: { not: null },
-      ...(alvo.empresaId
-        ? {
-            OR: [
-              { empresaId: alvo.empresaId },
-              // A empresa pode ter o contrato no nome de um funcionário —
-              // ignorar isso faria a cota da Toca desaparecer do documento
-              // dela sem ninguém entender por quê.
-              { cliente: { empresaId: alvo.empresaId } },
-            ],
-          }
-        : { clienteId: alvo.clienteId }),
+      /*
+       * SÓ O CONTRATO QUE VALIA NO PERÍODO (corrigido em 01/12/2026).
+       *
+       * Antes o filtro era só "ativo", e ENCERRAR um contrato é pôr data de
+       * fim mantendo ativo=true (Parte C: encerrar não apaga, para as
+       * cobranças já geradas ficarem no caixa). Resultado: o contrato que
+       * terminou em março continuava presenteando as horas do plano no
+       * documento de setembro — dinheiro que deixava de ser cobrado, num
+       * documento que sai coerente consigo mesmo e que ninguém confere.
+       *
+       * O "AND" existe porque já há um OR aqui embaixo, para a empresa: duas
+       * chaves "OR" no mesmo objeto se atropelariam, e a segunda venceria em
+       * silêncio.
+       */
+      inicio: { lte: fimDoPeriodo },
+      AND: [
+        { OR: [{ fim: null }, { fim: { gte: fimDoPeriodo } }] },
+        ...(alvo.empresaId
+          ? [
+              {
+                OR: [
+                  { empresaId: alvo.empresaId },
+                  // A empresa pode ter o contrato no nome de um funcionário —
+                  // ignorar isso faria a cota da Toca desaparecer do documento
+                  // dela sem ninguém entender por quê.
+                  { cliente: { empresaId: alvo.empresaId } },
+                ],
+              },
+            ]
+          : []),
+      ],
+      ...(alvo.empresaId ? {} : { clienteId: alvo.clienteId }),
     },
+    // Entre os que VALIAM no período, o que começou por último. Sem o filtro
+    // acima, esta ordem pegava o contrato mais novo mesmo já encerrado.
     orderBy: { inicio: "desc" },
     select: { cotaHoras: true },
   });
