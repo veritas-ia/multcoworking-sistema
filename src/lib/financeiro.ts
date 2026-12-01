@@ -655,13 +655,105 @@ function paraTela(linha: LinhaDoBanco, hoje: string): LancamentoNaTela {
     observacao: linha.observacao,
     lancadoPor: linha.criadoPorNome,
     criadoEm: linha.criadoEm,
-    origem: linha.reservaId
-      ? "RESERVA"
-      : linha.emporioDia
-        ? "EMPORIO"
-        : linha.contratoId
-          ? "MENSALIDADE"
-          : "MANUAL",
+    origem: origemDaLinha(linha),
+  };
+}
+
+/** De onde a linha veio. UM lugar so, lido pela tela e pelas travas. */
+export type OrigemDaLinha = "MANUAL" | "RESERVA" | "EMPORIO" | "MENSALIDADE";
+
+function origemDaLinha(linha: {
+  reservaId: string | null;
+  emporioDia: Date | null;
+  contratoId: string | null;
+}): OrigemDaLinha {
+  return linha.reservaId
+    ? "RESERVA"
+    : linha.emporioDia
+      ? "EMPORIO"
+      : linha.contratoId
+        ? "MENSALIDADE"
+        : "MANUAL";
+}
+
+/**
+ * A LINHA AUTOMATICA NAO SE MEXE PELO CAIXA — corrige-se NA ORIGEM.
+ *
+ * O PRINCIPIO, que e do dono: *"tudo que a equipe digita, a equipe corrige. O
+ * que o sistema calcula, corrige-se na origem."* A linha automatica e ESPELHO
+ * da reserva, do consumo ou do contrato. Editar o espelho faria o financeiro
+ * mostrar um valor e o relatorio outro — a doenca da planilha da Toca, onde o
+ * total digitado dizia R$ 3.033 e as linhas somavam R$ 3.023.
+ *
+ * POR QUE A TRAVA PRECISA SER DO SERVIDOR: a tela ja nao oferecia "Corrigir"
+ * numa linha automatica, mas a ROTA aceitava — e esconder o botao nao para
+ * quem manda o pedido direto. Mesma licao do bloqueio do Juridico.
+ *
+ * TODA RECUSA DIZ ONDE SE CORRIGE. Uma recusa sem saida faria a equipe
+ * concluir que o sistema travou, e o jeito de voltar seria mexer no banco.
+ */
+function recusaDeLinhaAutomatica(
+  origem: OrigemDaLinha,
+  acao: "editar" | "pagamento",
+): Falha | null {
+  if (origem === "MANUAL") {
+    return null;
+  }
+
+  if (origem === "RESERVA") {
+    return {
+      codigo: "LINHA_AUTOMATICA",
+      motivo:
+        acao === "editar"
+          ? "Esta linha espelha o “Recebi no balcão” de uma reserva, e o valor dela vem da agenda. Corrija a reserva na agenda — ou use “Desvincular” para assumir o controle desta linha, que então vira manual."
+          : "Esta linha nasceu paga, no dia em que a recepção recebeu. Para desfazer, use “Desfazer o recebimento” na agenda: ela apaga a linha e deixa registrado quem desfez.",
+    };
+  }
+
+  if (origem === "EMPORIO") {
+    /*
+     * O CASO MAIS TRAICOEIRO DOS TRES.
+     *
+     * A linha do emporio e RECALCULADA a cada consumo do dia, e a
+     * sincronizacao reescreve descricao e valor — a correcao feita aqui
+     * sobreviveria ate o proximo lancamento daquele dia e seria sobrescrita,
+     * sem erro nenhum. Ja o pagamento ela NAO reescreve: desmarcado, o caixa
+     * diria para sempre que o dinheiro da gaveta nunca entrou.
+     *
+     * E nao ha "Desvincular" para oferecer: soltar nao a tornaria editavel de
+     * verdade, porque o proximo consumo criaria outra linha ao lado e o
+     * dinheiro do dia apareceria DUAS VEZES.
+     */
+    return {
+      codigo: "LINHA_AUTOMATICA",
+      motivo:
+        acao === "editar"
+          ? "A linha do empório é recalculada a cada consumo do dia, então uma correção feita aqui seria desfeita no próximo lançamento. Corrija o consumo na tela do empório, ou lance uma linha à mão explicando o acerto."
+          : "O consumo do empório pago na hora já entrou no caixa no dia dele. Para mudar isso, corrija o consumo na tela do empório.",
+    };
+  }
+
+  /*
+   * A MENSALIDADE E O CASO DIFERENTE: o PAGAMENTO dela e liberado.
+   *
+   * E o ponto inteiro dela, e a resposta a pergunta do dono — *"como que o
+   * sistema iria saber que ta pago?"*. Ele nao sabe: a cobranca nasce
+   * pendente e alguem marca "Recebi" quando o Pix cai. Travando aqui, a
+   * mensalidade ficaria pendente para sempre e a inadimplencia acusaria
+   * divida de quem ja pagou.
+   *
+   * O VALOR, sim, vem do contrato e fica congelado na cobranca. Para
+   * renegociar um mes, desvincula-se: a linha vira manual e o contrato segue
+   * intacto para os meses seguintes.
+   */
+  if (acao === "pagamento") {
+    return null;
+  }
+
+  return {
+    codigo: "LINHA_AUTOMATICA",
+    motivo:
+      "O valor desta cobrança vem do contrato do mensalista e fica congelado nela. Para renegociar este mês, use “Desvincular”: a linha vira manual e editável, e o contrato segue intacto para os meses seguintes.",
   };
 }
 
@@ -883,6 +975,19 @@ export async function editarLancamento(
     };
   }
 
+  /*
+   * A ORIGEM É CONFERIDA ANTES DE QUALQUER OUTRA COISA.
+   *
+   * Depois das validações de campo, uma linha automática com valor torto
+   * levaria a recusa do CAMPO, e a pessoa corrigiria o valor para ouvir, na
+   * segunda tentativa, que a linha não se edita. A recusa que importa é esta.
+   */
+  const recusa = recusaDeLinhaAutomatica(origemDaLinha(atual), "editar");
+
+  if (recusa) {
+    return { ok: false, falha: recusa };
+  }
+
   // A conferência roda sobre o lançamento COMO ELE FICARIA, e não só sobre o
   // que veio na mudança: trocar só o cliente, numa linha que já tem
   // fornecedor, continua sendo cliente e fornecedor juntos.
@@ -974,7 +1079,9 @@ export async function marcarPagamento(
 ): Promise<Resultado<LancamentoNaTela>> {
   const atual = await prisma.lancamento.findUnique({
     where: { id },
-    select: { id: true },
+    // Os tres campos de origem vem junto: e por eles que se sabe se esta
+    // linha aceita ter o pagamento mexido.
+    select: { id: true, reservaId: true, emporioDia: true, contratoId: true },
   });
 
   if (!atual) {
@@ -982,6 +1089,19 @@ export async function marcarPagamento(
       ok: false,
       falha: { motivo: "Lançamento não encontrado.", codigo: "NAO_ENCONTRADO" },
     };
+  }
+
+  /*
+   * RESERVA E EMPÓRIO NÃO ACEITAM, A MENSALIDADE ACEITA.
+   *
+   * As duas primeiras nascem PAGAS, no dia em que o dinheiro entrou de
+   * verdade; a mensalidade nasce PENDENTE e espera alguém dizer que o Pix
+   * caiu. Ver "recusaDeLinhaAutomatica".
+   */
+  const recusa = recusaDeLinhaAutomatica(origemDaLinha(atual), "pagamento");
+
+  if (recusa) {
+    return { ok: false, falha: recusa };
   }
 
   if (entrada.pagoEm !== null && !DIA.test(entrada.pagoEm)) {

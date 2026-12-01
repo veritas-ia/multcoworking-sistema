@@ -57,20 +57,32 @@ export type LancamentoNaTela = {
   observacao: string | null;
   lancadoPor: string | null;
   criadoEm: string;
-  /**
-   * DE ONDE A LINHA VEIO.
-   *
-   * MANUAL  — alguém digitou. Editável à vontade.
-   * RESERVA — nasceu do "Recebi no balcão", na agenda.
-   * EMPORIO — resume o consumo pago na hora de um dia.
-   *
-   * A tela usa isto para NÃO oferecer "Corrigir" numa linha automática: ela é
-   * espelho da origem, e editar o espelho faria o financeiro mostrar um valor e
-   * o relatório outro — a doença da planilha, onde o total digitado dizia
-   * R$ 3.033 e as linhas somavam R$ 3.023.
-   */
-  origem: "MANUAL" | "RESERVA" | "EMPORIO";
+  /** De onde a linha veio. Ver "OrigemDaLinha". */
+  origem: OrigemDaLinha;
 };
+
+/**
+ * DE ONDE A LINHA VEIO.
+ *
+ * MANUAL      — alguém digitou. Editável à vontade.
+ * RESERVA     — nasceu do "Recebi no balcão", na agenda.
+ * EMPORIO     — resume o consumo pago na hora de um dia.
+ * MENSALIDADE — a cobrança do mês de um contrato de espaço mensal.
+ *
+ * A tela usa isto para NÃO oferecer "Corrigir" nem mexer no pagamento de uma
+ * linha automática: ela é espelho da origem, e editar o espelho faria o
+ * financeiro mostrar um valor e o relatório outro — a doença da planilha, onde
+ * o total digitado dizia R$ 3.033 e as linhas somavam R$ 3.023.
+ *
+ * QUEM RECUSA DE VERDADE É O SERVIDOR ("recusaDeLinhaAutomatica"): esconder o
+ * botão não para quem manda o pedido direto. Aqui é só para a pessoa não
+ * tentar e levar um erro no meio do caminho.
+ *
+ * O "MENSALIDADE" FALTAVA AQUI até 01/12/2026, e a falha era silenciosa: a
+ * cobrança do mensalista caía no "senão" do empório e a tela a etiquetava
+ * como "do empório", mandando corrigir um consumo que não existe.
+ */
+export type OrigemDaLinha = "MANUAL" | "RESERVA" | "EMPORIO" | "MENSALIDADE";
 
 /** Somado no SERVIDOR, em centavos. A tela só formata. */
 export type ResumoDoPeriodo = {

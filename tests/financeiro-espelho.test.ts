@@ -36,7 +36,9 @@ import {
 import {
   desfazerRecebimentoDaReserva,
   desvincular,
+  editarLancamento,
   excluirLancamento,
+  marcarPagamento,
   listarLancamentos,
   registrarRecebimentoDaReserva,
   resumir,
@@ -379,6 +381,95 @@ describe("a reserva NÃO vira lançamento sozinha", () => {
 
     expect(denovo.dados.id).not.toBe(feito.dados.id);
   });
+
+  /**
+   * A LINHA DA RESERVA NÃO SE EDITA PELO FINANCEIRO (01/12/2026).
+   *
+   * A tela já não oferecia "Corrigir" numa linha automática, mas a ROTA
+   * aceitava — e esconder o botão não para quem manda o pedido direto. Mesma
+   * lição do bloqueio do Jurídico.
+   *
+   * O ESTRAGO: ela é ESPELHO da reserva. Mudado o valor aqui, o caixa passaria
+   * a dizer R$ 60 e a reserva a dizer R$ 40, na mesma tela de relatório — a
+   * doença da planilha da Toca, onde o total digitado dizia R$ 3.033 e as
+   * linhas somavam R$ 3.023. A saída de emergência existe e é o "Desvincular".
+   */
+  it("editar a linha da reserva é recusado, e a linha fica intacta", async () => {
+    const reservaId = await reserva({ valor: "40.00" });
+    const feito = await registrarRecebimentoDaReserva({ reservaId, operador });
+    if (!feito.ok) throw new Error("deveria criar");
+
+    const antes = await bancoDeTeste.lancamento.findUnique({
+      where: { id: feito.dados.id },
+    });
+
+    const tentativa = await editarLancamento(feito.dados.id, { valor: "600.00" });
+
+    expect(tentativa.ok).toBe(false);
+    if (tentativa.ok) throw new Error("deveria recusar");
+    expect(tentativa.falha.codigo).toBe("LINHA_AUTOMATICA");
+    // A recusa precisa DIZER ONDE se corrige, senão a pessoa fica sem saída.
+    expect(tentativa.falha.motivo).toContain("agenda");
+
+    /*
+     * A LINHA INTEIRA fica como estava. Conferir só a mensagem deixaria passar
+     * uma recusa que grava antes de recusar — que é pior do que não recusar.
+     */
+    const depois = await bancoDeTeste.lancamento.findUnique({
+      where: { id: feito.dados.id },
+    });
+    expect(depois).toEqual(antes);
+  });
+
+  /**
+   * E O PAGAMENTO DELA TAMBÉM NÃO.
+   *
+   * Ela nasce PAGA, no dia do recebimento. Desmarcar faria o caixa dizer que o
+   * dinheiro não entrou enquanto a agenda diz "recebido" — dois números
+   * discordando, e nenhum deles errado sozinho. O caminho certo é "Desfazer o
+   * recebimento", na agenda, que apaga a linha e deixa a evidência.
+   */
+  it("desmarcar o pagamento da linha da reserva é recusado", async () => {
+    const reservaId = await reserva();
+    const feito = await registrarRecebimentoDaReserva({ reservaId, operador });
+    if (!feito.ok) throw new Error("deveria criar");
+
+    const antes = await bancoDeTeste.lancamento.findUnique({
+      where: { id: feito.dados.id },
+    });
+
+    const tentativa = await marcarPagamento(feito.dados.id, { pagoEm: null });
+
+    expect(tentativa.ok).toBe(false);
+    if (tentativa.ok) throw new Error("deveria recusar");
+    expect(tentativa.falha.codigo).toBe("LINHA_AUTOMATICA");
+
+    const depois = await bancoDeTeste.lancamento.findUnique({
+      where: { id: feito.dados.id },
+    });
+    expect(depois).toEqual(antes);
+    expect(depois?.pagoEm).not.toBeNull();
+  });
+
+  /**
+   * DESVINCULADA, ELA VOLTA A SER EDITÁVEL.
+   *
+   * Isto é o que mantém a promessa do dono — *"tudo vai poder ser editável"*.
+   * Nada fica trancado para sempre; só não se solta sem perceber.
+   */
+  it("depois de desvincular, a mesma linha aceita correção", async () => {
+    const reservaId = await reserva({ valor: "40.00" });
+    const feito = await registrarRecebimentoDaReserva({ reservaId, operador });
+    if (!feito.ok) throw new Error("deveria criar");
+
+    await desvincular(feito.dados.id);
+
+    const corrigida = await editarLancamento(feito.dados.id, { valor: "60.00" });
+    if (!corrigida.ok) throw new Error(corrigida.falha.motivo);
+
+    expect(corrigida.dados.valor).toBe("60.00");
+    expect(corrigida.dados.origem).toBe("MANUAL");
+  });
 });
 
 describe("o empório pago na hora entra; o da mensalidade não", () => {
@@ -611,6 +702,86 @@ describe("o empório pago na hora entra; o da mensalidade não", () => {
     const depois = await doDia();
     expect(depois).toHaveLength(1);
     expect(depois[0]?.origem).toBe("EMPORIO");
+  });
+
+  /**
+   * EDITAR A LINHA DO EMPÓRIO É RECUSADO, e aqui é o caso mais traiçoeiro.
+   *
+   * Ela é RECALCULADA a cada consumo do dia: a correção feita aqui sobrevive
+   * até o próximo lançamento daquele dia e então é SOBRESCRITA, sem erro
+   * nenhum. A equipe corrigiria o valor, veria o número certo na tela, e no
+   * dia seguinte ele teria voltado — do jeito que ninguém consegue explicar.
+   *
+   * Por isso a recusa manda corrigir O CONSUMO, e não oferece "Desvincular":
+   * soltar não a tornaria editável de verdade, e o próximo consumo criaria
+   * outra linha ao lado, com o dinheiro do dia aparecendo DUAS VEZES.
+   */
+  it("editar a linha do empório é recusado, e ela aponta para o consumo", async () => {
+    const produtoId = await produto("Suco", "7.00");
+    const formas = await listarFormasDePagamento({ somenteAtivas: true });
+
+    await lancarConsumo({
+      clienteId,
+      produtoId,
+      quantidade: 1,
+      dia: DIA_DA_FICHA,
+      hora: "11:00",
+      momento: MomentoDoPagamento.NA_HORA,
+      formaPagamentoId: formas[0]!.id,
+      usuarioId: operador.id,
+    });
+
+    const linha = (await doDia())[0]!;
+    const antes = await bancoDeTeste.lancamento.findUnique({
+      where: { id: linha.id },
+    });
+
+    const tentativa = await editarLancamento(linha.id, { valor: "700.00" });
+
+    expect(tentativa.ok).toBe(false);
+    if (tentativa.ok) throw new Error("deveria recusar");
+    expect(tentativa.falha.codigo).toBe("LINHA_AUTOMATICA");
+    expect(tentativa.falha.motivo).toContain("empório");
+
+    const depois = await bancoDeTeste.lancamento.findUnique({
+      where: { id: linha.id },
+    });
+    expect(depois).toEqual(antes);
+  });
+
+  /**
+   * E DESMARCAR O PAGAMENTO DELA FICARIA PARA SEMPRE.
+   *
+   * A sincronização só reescreve a descrição e o valor — ela NÃO toca em
+   * "pagoEm". Desmarcado, o caixa passaria a dizer, permanentemente, que o
+   * dinheiro da gaveta nunca entrou, enquanto a tela do empório diz que foi
+   * pago em dinheiro naquele dia. Nem o recálculo conserta.
+   */
+  it("desmarcar o pagamento da linha do empório é recusado", async () => {
+    const produtoId = await produto("Café gelado", "5.00");
+    const formas = await listarFormasDePagamento({ somenteAtivas: true });
+
+    await lancarConsumo({
+      clienteId,
+      produtoId,
+      quantidade: 1,
+      dia: DIA_DA_FICHA,
+      hora: "12:00",
+      momento: MomentoDoPagamento.NA_HORA,
+      formaPagamentoId: formas[0]!.id,
+      usuarioId: operador.id,
+    });
+
+    const linha = (await doDia())[0]!;
+
+    const tentativa = await marcarPagamento(linha.id, { pagoEm: null });
+
+    expect(tentativa.ok).toBe(false);
+    if (tentativa.ok) throw new Error("deveria recusar");
+    expect(tentativa.falha.codigo).toBe("LINHA_AUTOMATICA");
+
+    // Ela continua paga.
+    expect((await doDia())[0]?.situacao).toBe("PAGO");
   });
 
   /**

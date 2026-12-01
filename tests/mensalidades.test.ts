@@ -33,10 +33,12 @@ import {
   desvincular,
   editarContrato,
   editarEspaco,
+  editarLancamento,
   gerarMensalidades,
   listarContratos,
   listarEspacos,
   listarLancamentos,
+  marcarPagamento,
   reordenarEspacos,
   resumir,
   vencimentoDaCompetencia,
@@ -792,6 +794,106 @@ describe("a inadimplência e o extrato do mensalista", () => {
     });
     expect(lista).toHaveLength(1);
     expect(lista[0]?.valor).toBe("2400.00");
+  });
+
+  /**
+   * MARCAR QUE O PIX CAIU CONTINUA LIBERADO (01/12/2026).
+   *
+   * É O PONTO INTEIRO DA MENSALIDADE, e a resposta à pergunta do dono —
+   * *"como que o sistema iria saber que tá pago?"*. Ele não sabe: quem sabe é
+   * quem olhou a conta. A cobrança nasce pendente e alguém marca "Recebi".
+   *
+   * Então a trava das linhas automáticas NÃO pode pegar aqui. Pegando, a
+   * mensalidade ficaria pendente para sempre e a inadimplência acusaria
+   * dívida de quem já pagou.
+   */
+  it("a mensalidade aceita 'Recebi' e aceita desmarcar", async () => {
+    const criado = await criarContrato(
+      { clienteId, valorMensal: "2400,00", diaVencimento: 10, inicio: "2026-01-01" },
+      AGORA,
+    );
+    if (!criado.ok) throw new Error("deveria criar");
+
+    await gerarMensalidades({ competencia: "2026-12", operador });
+    const cobranca = (await cobrancasDoContrato(criado.dados.id, AGORA))[0]!;
+
+    const paga = await marcarPagamento(cobranca.id, { pagoEm: "2026-12-10" }, AGORA);
+    if (!paga.ok) throw new Error(paga.falha.motivo);
+
+    expect(paga.dados.situacao).toBe("PAGO");
+    expect(paga.dados.pagoEm).toBe("2026-12-10");
+    // E continua sendo a cobrança do contrato: marcar não a solta.
+    expect(paga.dados.origem).toBe("MENSALIDADE");
+    expect(await cobrancasDoContrato(criado.dados.id, AGORA)).toHaveLength(1);
+
+    // Desmarcar também, porque marcar errado acontece.
+    const desmarcada = await marcarPagamento(cobranca.id, { pagoEm: null }, AGORA);
+    if (!desmarcada.ok) throw new Error(desmarcada.falha.motivo);
+
+    expect(desmarcada.dados.pagoEm).toBeNull();
+    expect(desmarcada.dados.origem).toBe("MENSALIDADE");
+  });
+
+  /**
+   * MAS O VALOR DELA NÃO SE EDITA PELO CAIXA.
+   *
+   * Ele vem do contrato e fica CONGELADO na cobrança. Mudado aqui, a linha
+   * passaria a discordar do contrato que a gerou — e a renegociação de um mês
+   * tem caminho próprio: "Desvincular", que solta aquele mês e deixa o
+   * contrato intacto para os seguintes.
+   */
+  it("editar a cobrança da mensalidade é recusado, e a linha fica intacta", async () => {
+    const criado = await criarContrato(
+      { clienteId, valorMensal: "2400,00", diaVencimento: 10, inicio: "2026-01-01" },
+      AGORA,
+    );
+    if (!criado.ok) throw new Error("deveria criar");
+
+    await gerarMensalidades({ competencia: "2026-12", operador });
+    const cobranca = (await cobrancasDoContrato(criado.dados.id, AGORA))[0]!;
+
+    const antes = await bancoDeTeste.lancamento.findUnique({
+      where: { id: cobranca.id },
+    });
+
+    const tentativa = await editarLancamento(cobranca.id, { valor: "100,00" }, AGORA);
+
+    expect(tentativa.ok).toBe(false);
+    if (tentativa.ok) throw new Error("deveria recusar");
+    expect(tentativa.falha.codigo).toBe("LINHA_AUTOMATICA");
+    // A recusa aponta a saída, senão a renegociação fica sem caminho.
+    expect(tentativa.falha.motivo).toContain("Desvincular");
+
+    const depois = await bancoDeTeste.lancamento.findUnique({
+      where: { id: cobranca.id },
+    });
+    expect(depois).toEqual(antes);
+  });
+
+  /**
+   * E DESVINCULADA, ELA É EDITÁVEL — é a renegociação de um mês.
+   */
+  it("desvinculada, a cobrança aceita o valor negociado", async () => {
+    const criado = await criarContrato(
+      { clienteId, valorMensal: "2400,00", diaVencimento: 10, inicio: "2026-01-01" },
+      AGORA,
+    );
+    if (!criado.ok) throw new Error("deveria criar");
+
+    await gerarMensalidades({ competencia: "2026-12", operador });
+    const cobranca = (await cobrancasDoContrato(criado.dados.id, AGORA))[0]!;
+
+    await desvincular(cobranca.id, AGORA);
+
+    const negociada = await editarLancamento(
+      cobranca.id,
+      { valor: "1800,00" },
+      AGORA,
+    );
+    if (!negociada.ok) throw new Error(negociada.falha.motivo);
+
+    expect(negociada.dados.valor).toBe("1800.00");
+    expect(negociada.dados.origem).toBe("MANUAL");
   });
 
   /**

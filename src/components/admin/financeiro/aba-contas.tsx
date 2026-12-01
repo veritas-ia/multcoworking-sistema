@@ -35,9 +35,40 @@ import {
 import type {
   CategoriaNaTela,
   LancamentoNaTela,
+  OrigemDaLinha,
   SituacaoDoLancamento,
   TipoDeLancamento,
 } from "./tipos";
+
+/**
+ * A ETIQUETA DE CADA ORIGEM.
+ *
+ * E um Record, e nao uma cadeia de condicoes: a origem nova obriga a escolher
+ * um rotulo, e esquecer disso e erro de compilacao. Foi exatamente isso que
+ * faltou quando a mensalidade nasceu — ela caiu no "senao" do emporio e a tela
+ * dizia "do emporio" numa cobranca de aluguel, sem erro nenhum.
+ */
+const ETIQUETA_DA_ORIGEM: Record<Exclude<OrigemDaLinha, "MANUAL">, string> = {
+  RESERVA: "da agenda",
+  EMPORIO: "do empório",
+  MENSALIDADE: "da mensalidade",
+};
+
+/**
+ * Quais origens aceitam ter o PAGAMENTO mexido.
+ *
+ * Espelha "recusaDeLinhaAutomatica" no servidor, que e quem recusa de verdade.
+ * A mensalidade aceita porque e o ponto inteiro dela: nasce pendente e alguem
+ * marca "Recebi" quando o Pix cai. Reserva e emporio nascem PAGAS, no dia em
+ * que o dinheiro entrou — desmarcar faria o caixa negar dinheiro que esta na
+ * gaveta.
+ */
+const ACEITA_MEXER_NO_PAGAMENTO: Record<OrigemDaLinha, boolean> = {
+  MANUAL: true,
+  MENSALIDADE: true,
+  RESERVA: false,
+  EMPORIO: false,
+};
 
 /** "2026-11-17" -> o primeiro e o último dia daquele mês. */
 function mesDe(dia: string): { de: string; ate: string } {
@@ -679,7 +710,7 @@ function Linha({
             */}
             {lancamento.origem !== "MANUAL" ? (
               <span className="inline-flex items-center rounded-full border border-border bg-bg-secondary px-2 py-0.5 text-xs font-semibold text-text-secondary">
-                {lancamento.origem === "RESERVA" ? "da agenda" : "do empório"}
+                {ETIQUETA_DA_ORIGEM[lancamento.origem]}
               </span>
             ) : null}
           </p>
@@ -705,7 +736,14 @@ function Linha({
         </span>
 
         <div className="flex shrink-0 flex-wrap gap-1.5">
-          {lancamento.situacao === "PAGO" ? (
+          {/*
+            RESERVA E EMPORIO NAO MOSTRAM "Desmarcar" nem "Recebi".
+            As duas nascem pagas no dia em que o dinheiro entrou de verdade; o
+            servidor recusa, e oferecer o botao so levaria a pessoa a um erro.
+            A mensalidade continua mostrando — e ali que ela e marcada.
+          */}
+          {!ACEITA_MEXER_NO_PAGAMENTO[lancamento.origem] ? null : lancamento.situacao ===
+            "PAGO" ? (
             <Botao
               aparencia="secundario"
               largura="conteudo"
@@ -776,7 +814,7 @@ function Linha({
                 </Botao>
               </div>
             </>
-          ) : (
+          ) : lancamento.origem === "EMPORIO" ? (
             <p className="text-sm leading-relaxed text-text-primary">
               <strong>Esta linha resume o empório de um dia</strong> — o
               consumo pago na hora, por forma de pagamento. Ela é{" "}
@@ -785,6 +823,32 @@ function Linha({
               corrija o consumo em Empório → Lançar consumo; para um acerto
               fora disso, lance uma linha à mão explicando.
             </p>
+          ) : (
+            <>
+              <p className="text-sm leading-relaxed text-text-primary">
+                <strong>Esta é a cobrança do mês de um contrato mensal.</strong>{" "}
+                O valor vem do contrato e fica congelado nela — reajustar o
+                contrato vale para os meses seguintes, e não para este. Marcar
+                que o cliente pagou continua aqui, no botão de cima.
+              </p>
+
+              <p className="text-sm leading-relaxed text-text-secondary">
+                Para renegociar só este mês, desvincule: a linha solta do
+                contrato e vira manual, editável à vontade. O contrato segue
+                intacto, e o mês volta a poder ser gerado.
+              </p>
+
+              <div className="flex flex-wrap gap-2">
+                <Botao
+                  aparencia="secundario"
+                  largura="conteudo"
+                  disabled={ocupado}
+                  onClick={() => void comErro(() => desvincular(lancamento.id))}
+                >
+                  Desvincular deste mês
+                </Botao>
+              </div>
+            </>
           )}
 
           <p className="text-sm text-text-secondary">
