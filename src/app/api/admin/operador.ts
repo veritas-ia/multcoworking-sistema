@@ -1,7 +1,7 @@
 import type { NextRequest, NextResponse } from "next/server";
 
 import { respostaErro } from "@/lib/api";
-import { adminDoToken } from "@/lib/admin";
+import { adminDoToken, type AdminDaSessao } from "@/lib/admin";
 import type { Operador } from "@/lib/agenda-admin";
 import { COOKIE_ADMIN } from "@/lib/sessao-admin";
 
@@ -18,6 +18,22 @@ export async function operadorDaRequisicao(
 ): Promise<Operador | null> {
   const admin = await adminDoToken(requisicao.cookies.get(COOKIE_ADMIN)?.value);
   return admin ? { id: admin.id, nome: admin.nome } : null;
+}
+
+/**
+ * O admin INTEIRO, com o nivel de acesso, conferido contra o banco.
+ *
+ * Para a rota que nao recusa a entrada mas precisa saber O QUE MOSTRAR — hoje
+ * o historico de acoes, que fica em Configuracoes e serve as duas metades da
+ * equipe com conteudo diferente.
+ *
+ * O nivel vem do BANCO a cada pedido, e nunca de dentro do cookie: guardado
+ * no cookie, tirar o acesso de alguem so valeria no proximo login dela.
+ */
+export async function adminDaRequisicao(
+  requisicao: NextRequest,
+): Promise<AdminDaSessao | null> {
+  return adminDoToken(requisicao.cookies.get(COOKIE_ADMIN)?.value);
 }
 
 /** Que codigo HTTP cada recusa vira. */

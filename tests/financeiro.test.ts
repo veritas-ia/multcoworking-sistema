@@ -1042,7 +1042,10 @@ describe("excluir deixa evidência, e na mesma transação", () => {
     expect(sumiu).toBeNull();
 
     // E a prova fica.
-    const acoes = await listarAcoes({ tipo: TipoDeAcao.LANCAMENTO_EXCLUIDO });
+    const acoes = await listarAcoes({
+      acessoFinanceiro: true,
+      tipo: TipoDeAcao.LANCAMENTO_EXCLUIDO,
+    });
     const nossa = acoes.find((acao) => acao.usuarioNome === NOME);
 
     expect(nossa).toBeDefined();
@@ -1091,7 +1094,10 @@ describe("excluir deixa evidência, e na mesma transação", () => {
 
     await bancoDeTeste.usuario.delete({ where: { id: operador.id } });
 
-    const acoes = await listarAcoes({ tipo: TipoDeAcao.LANCAMENTO_EXCLUIDO });
+    const acoes = await listarAcoes({
+      acessoFinanceiro: true,
+      tipo: TipoDeAcao.LANCAMENTO_EXCLUIDO,
+    });
     const nossa = acoes.find((acao) => acao.motivo === "engano da recepcao");
 
     expect(nossa?.usuarioNome).toBe(NOME);
@@ -1121,7 +1127,10 @@ describe("excluir deixa evidência, e na mesma transação", () => {
       if (!excluido.ok) throw new Error(excluido.falha.motivo);
     }
 
-    const acoes = await listarAcoes({ tipo: TipoDeAcao.LANCAMENTO_EXCLUIDO });
+    const acoes = await listarAcoes({
+      acessoFinanceiro: true,
+      tipo: TipoDeAcao.LANCAMENTO_EXCLUIDO,
+    });
     const nossas = acoes.filter((acao) => acao.usuarioNome === NOME);
 
     expect(nossas).toHaveLength(2);

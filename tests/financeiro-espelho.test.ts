@@ -266,7 +266,10 @@ describe("a reserva NÃO vira lançamento sozinha", () => {
 
     expect(await doDia()).toHaveLength(0);
 
-    const acoes = await listarAcoes({ tipo: TipoDeAcao.LANCAMENTO_EXCLUIDO });
+    const acoes = await listarAcoes({
+      acessoFinanceiro: true,
+      tipo: TipoDeAcao.LANCAMENTO_EXCLUIDO,
+    });
     const nossa = acoes.find((acao) => acao.usuarioNome === ZZ);
 
     expect(nossa).toBeDefined();

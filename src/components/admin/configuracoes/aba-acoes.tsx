@@ -27,7 +27,7 @@ function mensagemDe(erro: unknown, padrao: string): string {
  * SO LEITURA, e de proposito: nao ha como criar, editar nem apagar um registro
  * daqui. Um registro de evidencia que pode ser mexido nao e evidencia.
  */
-export function AbaDeAcoes() {
+export function AbaDeAcoes({ veOFinanceiro }: { veOFinanceiro: boolean }) {
   const [acoes, setAcoes] = useState<AcaoNaTela[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
 
@@ -63,7 +63,11 @@ export function AbaDeAcoes() {
     <div className="flex flex-col gap-4">
       <Secao
         titulo="O que a equipe fez"
-        descricao="Exclusões de reserva e mudanças de status feitas à mão, da mais recente para a mais antiga."
+        descricao={
+          veOFinanceiro
+            ? "Exclusões de reserva, mudanças de status feitas à mão e exclusões de lançamento, da mais recente para a mais antiga."
+            : "Exclusões de reserva e mudanças de status feitas à mão, da mais recente para a mais antiga."
+        }
       >
         {acoes.length === 0 ? (
           <p className="text-sm text-text-secondary">
@@ -104,6 +108,23 @@ export function AbaDeAcoes() {
           </ul>
         )}
       </Secao>
+
+      {/*
+        QUEM NAO VE O FINANCEIRO VE MENOS LINHAS, e a tela DIZ ISSO.
+        Sem o aviso, a pessoa compararia a lista dela com a de uma colega,
+        veria menos coisa e acharia que o historico perdeu registro — que e
+        justamente o contrario do que esta tela promete.
+      */}
+      {veOFinanceiro ? null : (
+        <CaixaInformativa titulo="Esta lista não mostra o financeiro">
+          <p>
+            As exclusões de conta a pagar e a receber ficam fora desta lista,
+            porque o seu acesso não inclui a parte financeira. Elas{" "}
+            <strong>continuam registradas</strong> — quem tem acesso ao
+            Financeiro as vê aqui.
+          </p>
+        </CaixaInformativa>
+      )}
 
       <CaixaInformativa titulo="Para que serve este histórico">
         <p>

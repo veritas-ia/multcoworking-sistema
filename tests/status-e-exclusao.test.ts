@@ -312,7 +312,10 @@ describe("excluir, e a evidência que fica", () => {
     ).toBeNull();
 
     // E a prova ficou.
-    const acoes = await listarAcoes({ tipo: TipoDeAcao.RESERVA_EXCLUIDA });
+    const acoes = await listarAcoes({
+      acessoFinanceiro: true,
+      tipo: TipoDeAcao.RESERVA_EXCLUIDA,
+    });
     const nossa = acoes.find((acao) => acao.dados.reservaId === id);
 
     expect(nossa).toBeDefined();
@@ -408,7 +411,10 @@ describe("toda mudança de status fica registrada nos DOIS lugares", () => {
     expect(mudanca?.statusDe).toBe("CONFIRMADA");
     expect(mudanca?.statusPara).toBe("CONCLUIDA");
 
-    const acoes = await listarAcoes({ tipo: TipoDeAcao.RESERVA_STATUS_ALTERADO });
+    const acoes = await listarAcoes({
+      acessoFinanceiro: true,
+      tipo: TipoDeAcao.RESERVA_STATUS_ALTERADO,
+    });
     expect(acoes.some((acao) => acao.dados.reservaId === id)).toBe(true);
   });
 });

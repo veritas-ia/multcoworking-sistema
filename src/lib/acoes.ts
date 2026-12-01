@@ -30,6 +30,30 @@ import { prisma } from "./prisma";
 
 export { TipoDeAcao };
 
+/**
+ * DE QUE PARTE DO SISTEMA CADA ACAO E (01/12/2026).
+ *
+ * POR QUE ISTO EXISTE: desde 17/11/2026 ha dois niveis de acesso, e quem nao
+ * ve o Financeiro nao pode ler os valores do caixa. O historico de acoes mora
+ * em Configuracoes e nao passava pela porta do financeiro — a recepcionista
+ * lia ali, linha por linha, cada lancamento excluido, com o valor, a
+ * descricao, a categoria e o fornecedor.
+ *
+ * POR QUE E UM "Record" DO ENUM INTEIRO, e nao uma lista dos tipos
+ * financeiros: assim o tipo NOVO nao nasce visivel por omissao. Esquecendo de
+ * classifica-lo, o `tsc` recusa com "Property ... is missing". Com uma lista a
+ * mao, a acao nova apareceria para quem nao tem acesso e NADA daria erro —
+ * mesma garantia de compilador das abas do painel.
+ */
+export const AREA_DA_ACAO: Record<TipoDeAcao, "agenda" | "financeiro"> = {
+  // Excluir reserva e mudar status a mao e trabalho de RECEPCAO. Esconder
+  // destas duas tiraria da equipe a prova do proprio trabalho.
+  [TipoDeAcao.RESERVA_EXCLUIDA]: "agenda",
+  [TipoDeAcao.RESERVA_STATUS_ALTERADO]: "agenda",
+  // O resumo desta carrega o lado, o valor, a categoria e o fornecedor.
+  [TipoDeAcao.LANCAMENTO_EXCLUIDO]: "financeiro",
+};
+
 /** Uma acao, como a tela de historico mostra. */
 export type AcaoNaLista = {
   id: string;
@@ -76,21 +100,49 @@ export async function registrarAcao(
   });
 }
 
+/** Que tipos de acao este nivel de acesso pode ler. */
+export function tiposVisiveis(acessoFinanceiro: boolean): TipoDeAcao[] {
+  return (Object.keys(AREA_DA_ACAO) as TipoDeAcao[]).filter(
+    (tipo) => acessoFinanceiro || AREA_DA_ACAO[tipo] === "agenda",
+  );
+}
+
 /**
  * As acoes, da mais recente para a mais antiga.
  *
  * Sem filtro de periodo de proposito: a lista e curta (so acoes destrutivas
  * entram) e quem procura aqui esta procurando uma coisa especifica que nao
  * sabe quando aconteceu.
+ *
+ * O NIVEL DE ACESSO E OBRIGATORIO, e nao opcional: a lista que esta funcao
+ * devolve tem o valor e a categoria de cada lancamento excluido. Deixando o
+ * campo opcional, a proxima chamada que esquecesse de passa-lo serviria os
+ * numeros do caixa para quem nao tem acesso a ele — e nada daria erro. Assim
+ * o `tsc` recusa quem nao disser para quem esta montando a lista.
  */
-export async function listarAcoes(opcoes?: {
+export async function listarAcoes(opcoes: {
+  acessoFinanceiro: boolean;
   tipo?: TipoDeAcao;
   limite?: number;
 }): Promise<AcaoNaLista[]> {
+  const permitidos = tiposVisiveis(opcoes.acessoFinanceiro);
+
+  /*
+   * O TIPO PEDIDO E CRUZADO COM O PERMITIDO, nunca usado no lugar dele.
+   *
+   * A rota aceita "?tipo=" na barra de endereco. Trocando o filtro pelo
+   * pedido, bastaria escrever o nome do tipo financeiro ali para ler os
+   * valores do caixa — esconder o item na tela nao para quem manda o pedido
+   * direto. Tipo pedido fora da lista permitida devolve lista vazia.
+   */
+  const tipo = opcoes.tipo
+    ? permitidos.filter((permitido) => permitido === opcoes.tipo)
+    : permitidos;
+
   const linhas = await prisma.acaoRegistrada.findMany({
-    where: opcoes?.tipo ? { tipo: opcoes.tipo } : {},
+    where: { tipo: { in: tipo } },
     orderBy: { criadoEm: "desc" },
-    take: opcoes?.limite ?? 200,
+    take: opcoes.limite ?? 200,
   });
 
   return linhas.map((linha) => ({

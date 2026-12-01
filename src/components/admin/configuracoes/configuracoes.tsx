@@ -50,7 +50,10 @@ const CONTEUDOS: Record<AbaDeConfiguracao, (acessos: AcessosDoAdmin) => ReactNod
   // A UNICA aba que muda conforme quem esta olhando: quem nao ve o
   // financeiro enxerga so "Minha senha". Ver "aba-usuarios.tsx".
   usuarios: (acessos) => <AbaDeUsuarios podeAdministrar={acessos.financeiro} />,
-  acoes: () => <AbaDeAcoes />,
+  // Tambem muda conforme quem olha: as acoes do caixa saem da lista para
+  // quem nao ve o financeiro (quem filtra e o SERVIDOR; aqui so o texto da
+  // tela precisa dizer a verdade do que ela esta mostrando).
+  acoes: (acessos) => <AbaDeAcoes veOFinanceiro={acessos.financeiro} />,
 };
 
 /**
