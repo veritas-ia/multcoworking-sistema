@@ -23,7 +23,16 @@ export type AcaoDoHistorico =
    * escrever isso dentro do nome da acao deixaria o historico impossivel de
    * filtrar depois.
    */
-  | "STATUS";
+  | "STATUS"
+  /**
+   * A recepcao registrou o COMPLEMENTO de um recebimento: a reserva passou a
+   * valer mais depois de o cliente ter pago no balcao (ficou mais tempo, ou
+   * foi remarcada), e alguem recebeu a diferenca.
+   *
+   * Fica no historico, e nao so no caixa, porque e aqui que se explica por que
+   * ha duas entradas de dinheiro para a mesma reserva.
+   */
+  | "COMPLEMENTO";
 
 export type AutorDaAcao =
   | { por: "CLIENTE" }
@@ -57,6 +66,14 @@ export type EntradaDeHistorico = AutorDaAcao & {
    * diferenca numa reserva de tres meses atras.
    */
   extra?: { minutos: number; valor: string };
+  /**
+   * So em COMPLEMENTO: quanto foi recebido a mais e em que linha do caixa.
+   *
+   * E POR ESTE CAMPO QUE O SISTEMA SABE que a diferenca ja foi acertada. Sem
+   * ele, a tela cobraria o mesmo complemento para sempre — e cada clique
+   * criaria mais uma entrada de dinheiro que nao existe.
+   */
+  complemento?: { valor: string; lancamentoId: string };
 };
 
 /** Acrescenta uma linha sem perder o que ja estava la. */

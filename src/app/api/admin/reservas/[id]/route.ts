@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { editarCadastro, excluirReserva, reservaCompleta } from "@/lib/agenda-admin";
 import { lerCorpo, respostaErro } from "@/lib/api";
+import { conferirCaixaDaReserva } from "@/lib/caixa-da-reserva";
 import { lerHistorico } from "@/lib/historico-reserva";
 import { prisma } from "@/lib/prisma";
 import { normalizarTelefone } from "@/lib/telefone";
@@ -33,6 +34,13 @@ export async function GET(
   if (!reserva) {
     return respostaErro(404, "Reserva não encontrada.", "NAO_ENCONTRADA");
   }
+
+  /*
+   * Lidos UMA VEZ, e usados duas: na resposta e na conferencia do caixa.
+   * Ler de novo la embaixo seria uma segunda consulta para a mesma verdade.
+   */
+  const recebimento = await recebimentoDaReserva(reserva.id);
+  const historico = lerHistorico(reserva.historicoAlteracoes);
 
   return NextResponse.json({
     id: reserva.id,
@@ -69,8 +77,25 @@ export async function GET(
      * Sai da linha do caixa ligada a esta reserva — nao de um campo da
      * reserva. O dinheiro vive no financeiro; aqui e so a leitura dele.
      */
-    recebimento: await recebimentoDaReserva(reserva.id),
-    historico: lerHistorico(reserva.historicoAlteracoes),
+    recebimento,
+    /**
+     * O CAIXA CONCORDA COM A RESERVA? (01/12/2026)
+     *
+     * NULO e o normal: ou nao houve recebimento no balcao, ou o que entrou e
+     * exatamente o que a reserva vale. Vindo preenchido, a tela mostra o
+     * aviso com o motivo que o servidor escreveu.
+     *
+     * A CONTA E FEITA AQUI, e nao no navegador, pelo mesmo motivo do
+     * "jaTerminou": e regra de dinheiro, e refeita na tela viveria em dois
+     * lugares — e as duas versoes divergiriam na primeira mudanca de regra.
+     */
+    conferenciaDoCaixa: conferirCaixaDaReserva({
+      valorDaReserva: reserva.valor.toFixed(2),
+      valorRecebido: recebimento?.valor ?? null,
+      status: reserva.status,
+      historico,
+    }),
+    historico,
   });
 }
 

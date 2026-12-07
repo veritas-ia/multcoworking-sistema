@@ -37,6 +37,8 @@ import { Prisma } from "@/generated/prisma/client";
 import { TipoDeLancamento } from "@/generated/prisma/enums";
 
 import { registrarAcao, TipoDeAcao } from "./acoes";
+import { conferirCaixaDaReserva } from "./caixa-da-reserva";
+import { historicoCom, lerHistorico } from "./historico-reserva";
 import { prisma } from "./prisma";
 import {
   dataLocalDe,
@@ -1561,6 +1563,188 @@ export async function registrarRecebimentoDaReserva(entrada: {
  * recebimento"), e pedir texto a cada clique faria a equipe escrever "a" para
  * passar da tela. A evidência continua existindo, que é o que importa.
  */
+/**
+ * A RECEPCAO RECEBEU A DIFERENCA de uma reserva que mudou depois do "Recebi".
+ *
+ * O CENARIO: o cliente pagou R$ 40, ficou mais 30 minutos, e a reserva passou
+ * a valer R$ 60. Ele pagou os R$ 20 no balcao — e ate agora nao havia como
+ * registrar. Ver "caixa-da-reserva.ts" para a decisao do dono de NAO acertar
+ * sozinho: acertar sozinho faria o caixa afirmar que entrou dinheiro que
+ * ninguem recebeu.
+ *
+ * O VALOR NUNCA VEM DA TELA. A funcao nao aceita valor: ela le a reserva, le o
+ * que ja foi recebido e calcula a diferenca. Aceitar o numero de quem chama
+ * devolveria o problema que este sistema inteiro veio resolver — o total
+ * digitado da planilha da Toca, que dizia R$ 3.033 enquanto as linhas somavam
+ * R$ 3.023.
+ *
+ * E UMA LINHA PROPRIA, e nao um aumento na linha do primeiro recebimento.
+ * Duas razoes:
+ *
+ *   1. o caixa e lido pela DATA DO PAGAMENTO, e os dois dinheiros entraram em
+ *      dias diferentes. Engordando a primeira linha, os R$ 20 de hoje
+ *      entrariam no caixa do dia do primeiro pagamento — e se aquele mes ja
+ *      estiver fechado, o caixa dele mudaria sozinho;
+ *   2. foram dois recebimentos de verdade, no balcao. Uma linha por
+ *      recebimento e o que o extrato mostra.
+ *
+ * A LINHA NASCE MANUAL, sem vinculo com a reserva: a coluna "reservaId" e
+ * unica, e e ela que faz o "Recebi" nao dobrar dinheiro. Quem guarda a prova
+ * de que a diferenca foi acertada e o HISTORICO DA RESERVA — ver o COMPLEMENTO
+ * em "historico-reserva.ts". Sem esse registro a tela cobraria o mesmo
+ * complemento para sempre, e cada clique criaria mais uma entrada.
+ */
+export async function registrarComplementoDaReserva(entrada: {
+  reservaId: string;
+  operador: Operador;
+  formaPagamentoId?: string | null;
+  agora?: Date;
+}): Promise<Resultado<LancamentoNaTela>> {
+  const hoje = dataLocalDe(entrada.agora ?? new Date());
+
+  const categoriaId = await categoriaDaOrigem(CATEGORIA_DE_RESERVA);
+
+  if (!categoriaId) {
+    return {
+      ok: false,
+      falha: {
+        motivo:
+          "A categoria “Reservas” não existe. Cadastre-a em Financeiro → Categorias.",
+        codigo: "CATEGORIA_INVALIDA",
+      },
+    };
+  }
+
+  /*
+   * A TRANSACAO COM TRAVA NA RESERVA, e nao so uma conferencia antes.
+   *
+   * A conferencia de "quanto falta" e a gravacao sao dois momentos: dois
+   * cliques simultaneos passariam os dois pela conferencia antes de qualquer
+   * um gravar, e o caixa receberia a diferenca DUAS VEZES. Nao ha indice unico
+   * que pegue isso — a linha e manual —, entao quem serializa e a trava.
+   *
+   * E a mesma trava por "advisory lock" que a criacao de reserva ja usa para
+   * nao deixar dois pedidos do mesmo telefone se cruzarem.
+   */
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${entrada.reservaId}))`;
+
+    const reserva = await tx.reserva.findUnique({
+      where: { id: entrada.reservaId },
+      select: {
+        id: true,
+        valor: true,
+        inicio: true,
+        fim: true,
+        nomeCliente: true,
+        status: true,
+        clienteId: true,
+        empresaId: true,
+        historicoAlteracoes: true,
+        sala: { select: { nome: true } },
+        lancamento: { select: { valor: true } },
+      },
+    });
+
+    if (!reserva) {
+      return {
+        ok: false as const,
+        falha: { motivo: "Reserva não encontrada.", codigo: "NAO_ENCONTRADA" },
+      };
+    }
+
+    if (!reserva.lancamento) {
+      return {
+        ok: false as const,
+        falha: {
+          motivo:
+            "Esta reserva não tem recebimento registrado. Use “Recebi no balcão” para lançar o pagamento inteiro.",
+          codigo: "SEM_RECEBIMENTO",
+        },
+      };
+    }
+
+    const historico = lerHistorico(reserva.historicoAlteracoes);
+    const conferencia = conferirCaixaDaReserva({
+      valorDaReserva: comoTexto(reserva.valor),
+      valorRecebido: comoTexto(reserva.lancamento.valor),
+      status: reserva.status,
+      historico,
+    });
+
+    if (!conferencia || conferencia.diferencaCentavos === 0) {
+      return {
+        ok: false as const,
+        falha: {
+          motivo: "O caixa já está de acordo com o valor desta reserva.",
+          codigo: "SEM_DIFERENCA",
+        },
+      };
+    }
+
+    /*
+     * SOBRA NAO SE RESOLVE AQUI, e a recusa explica o porque.
+     *
+     * Devolver dinheiro e decisao da equipe com o cliente, e pode nao haver
+     * devolucao nenhuma — quem desmarcou em cima da hora pode nao ser
+     * reembolsado. Um botao que lancasse a saida sozinho transformaria uma
+     * conversa numa linha de caixa.
+     */
+    if (conferencia.diferencaCentavos < 0) {
+      return {
+        ok: false as const,
+        falha: {
+          motivo: `O caixa tem R$ ${reaisDe(-conferencia.diferencaCentavos).replace(".", ",")} a mais do que esta reserva vale — ${conferencia.motivo}. Se houve devolução ao cliente, lance-a como saída no Financeiro.`,
+          codigo: "CAIXA_COM_SOBRA",
+        },
+      };
+    }
+
+    const valor = reaisDe(conferencia.diferencaCentavos);
+
+    const criado = await tx.lancamento.create({
+      data: {
+        descricao: `Complemento · ${descricaoDaReserva(reserva)}`,
+        valor,
+        categoriaId,
+        clienteId: reserva.clienteId,
+        empresaId: reserva.empresaId,
+        formaPagamentoId: entrada.formaPagamentoId ?? null,
+        // VENCE E É PAGA HOJE: este dinheiro entrou agora, no balcão, e é hoje
+        // que ele se mexeu no caixa.
+        vencimento: paraData(hoje),
+        pagoEm: paraData(hoje),
+        // A OBSERVAÇÃO CARREGA O MOTIVO, escrito pelo servidor. Sem ela, três
+        // meses depois ninguém explicaria por que a mesma reserva tem duas
+        // entradas de dinheiro.
+        observacao: `Diferença recebida no balcão: ${conferencia.motivo}.`,
+        criadoPorId: entrada.operador.id,
+        criadoPorNome: entrada.operador.nome,
+      },
+      include: COM_OS_LIGADOS,
+    });
+
+    // O REGISTRO VAI NA MESMA TRANSAÇÃO que a linha do dinheiro. Gravando por
+    // fora, uma falha no meio deixaria a entrada no caixa sem o registro — e a
+    // tela pediria o mesmo complemento outra vez, criando uma segunda.
+    await tx.reserva.update({
+      where: { id: reserva.id },
+      data: {
+        historicoAlteracoes: historicoCom(reserva.historicoAlteracoes, {
+          em: (entrada.agora ?? new Date()).toISOString(),
+          acao: "COMPLEMENTO",
+          por: "ADMIN",
+          quemId: entrada.operador.id,
+          quemNome: entrada.operador.nome,
+          complemento: { valor, lancamentoId: criado.id },
+        }),
+      },
+    });
+
+    return { ok: true as const, dados: paraTela(criado, hoje) };
+  });
+}
+
 export async function desfazerRecebimentoDaReserva(entrada: {
   reservaId: string;
   operador: Operador;

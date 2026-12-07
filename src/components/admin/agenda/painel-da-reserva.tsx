@@ -30,7 +30,11 @@ import {
 import { rotuloDoStatus } from "./cores";
 import { Historico } from "./historico";
 import { PainelDoBloqueio } from "./painel-do-bloqueio";
-import { desfazerRecebimento, registrarRecebimento } from "./api";
+import {
+  desfazerRecebimento,
+  registrarComplemento,
+  registrarRecebimento,
+} from "./api";
 import type { ItemDaAgenda, ReservaDetalhada, ResumoDaSerie } from "./tipos";
 
 /** Blocos oferecidos no reagendamento pela recepcao. Faixa larga de proposito:
@@ -224,6 +228,29 @@ function DetalheDaReserva({
     }
   }
 
+  /**
+   * A RESERVA MUDOU DEPOIS DE PAGA, e o cliente acertou a diferenca.
+   *
+   * O caso real: pagou R$ 40, ficou mais 30 minutos, a reserva passou a valer
+   * R$ 60 — e o caixa continuava com R$ 40, sem jeito de registrar os R$ 20.
+   *
+   * O VALOR NAO SAI DAQUI. A tela nao manda numero nenhum: quem calcula a
+   * diferenca e o servidor, olhando a reserva e o que ja entrou no caixa. Ela
+   * so MOSTRA quanto e, para a recepcao conferir com o cliente na frente.
+   */
+  async function receberADiferenca(): Promise<void> {
+    setEnviando(true);
+    setErroDaAcao(null);
+    try {
+      await registrarComplemento(reservaId);
+      recarregar();
+    } catch (problema: unknown) {
+      setErroDaAcao(mensagemDoErro(problema));
+    } finally {
+      setEnviando(false);
+    }
+  }
+
   async function desfazerORecebimento(): Promise<void> {
     setEnviando(true);
     setErroDaAcao(null);
@@ -331,6 +358,62 @@ function DetalheDaReserva({
                 />
               ) : null}
             </dl>
+
+            {/*
+              O CAIXA NAO CONCORDA COM A RESERVA (01/12/2026).
+              Fica FORA dos blocos de status, de proposito: o caso mais comum
+              e justamente a reserva CONCLUIDA — o cliente ficou mais tempo e
+              a reserva ja terminou. Dentro do bloco de reserva ativa, o aviso
+              nunca apareceria na hora em que ele mais importa.
+            */}
+            {reserva.conferenciaDoCaixa ? (
+              <div className="flex flex-col gap-3 rounded-lg border-2 border-brand bg-bg-secondary p-4">
+                <div>
+                  <h3 className="text-sm font-bold text-text-primary">
+                    {reserva.conferenciaDoCaixa.diferencaCentavos > 0
+                      ? `Falta ${emReais(reserva.conferenciaDoCaixa.diferencaCentavos)} no caixa`
+                      : `O caixa tem ${emReais(-reserva.conferenciaDoCaixa.diferencaCentavos)} a mais`}
+                  </h3>
+                  <p className="mt-1 text-sm leading-relaxed text-text-secondary">
+                    A reserva vale {emReais(Math.round(Number(reserva.valor) * 100))} e o
+                    caixa tem{" "}
+                    {emReais(
+                      Math.round(Number(reserva.valor) * 100) -
+                        reserva.conferenciaDoCaixa.diferencaCentavos,
+                    )}
+                    : {reserva.conferenciaDoCaixa.motivo}.
+                  </p>
+                </div>
+                {reserva.conferenciaDoCaixa.podeRegistrarComplemento ? (
+                  <>
+                    <Botao
+                      aparencia="primario"
+                      largura="conteudo"
+                      disabled={enviando}
+                      onClick={() => void receberADiferenca()}
+                    >
+                      Recebi a diferença
+                    </Botao>
+                    {/* O botao e para quem JA recebeu, nao para "acertar o
+                        numero": o sistema nao sabe se o cliente pagou, e um
+                        clique por reflexo faria o caixa afirmar que entrou
+                        dinheiro que ninguem viu. */}
+                    <p className="text-xs leading-relaxed text-text-secondary">
+                      Clique só depois de receber. Se o cliente foi embora sem
+                      pagar a diferença, deixe como está.
+                    </p>
+                  </>
+                ) : (
+                  /* SOBRA NAO TEM BOTAO: devolver e conversa com o cliente, e
+                     pode nao haver devolucao nenhuma. Um botao "devolver"
+                     transformaria essa conversa numa linha de caixa. */
+                  <p className="text-xs leading-relaxed text-text-secondary">
+                    Se houver devolução, lance-a como saída em Financeiro →
+                    Contas, explicando o caso.
+                  </p>
+                )}
+              </div>
+            ) : null}
 
             {erroDaAcao ? <AvisoDeErro mensagem={erroDaAcao} /> : null}
 

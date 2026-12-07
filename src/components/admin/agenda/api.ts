@@ -386,6 +386,23 @@ export function registrarRecebimento(
   });
 }
 
+/**
+ * A RESERVA MUDOU DEPOIS DE PAGA, e o cliente acertou a diferenca no balcao.
+ *
+ * NAO MANDA VALOR, de proposito: quem calcula a diferenca e o servidor,
+ * olhando a reserva e o que ja entrou no caixa. Mandar o numero da tela
+ * devolveria o total digitado sem conferencia que isto veio resolver.
+ */
+export function registrarComplemento(
+  reservaId: string,
+  entrada?: { formaPagamentoId?: string | null },
+): Promise<{ lancamento: { id: string; valor: string } }> {
+  return pedir(`/api/admin/reservas/${reservaId}/recebimento/complemento`, {
+    method: "POST",
+    body: JSON.stringify(entrada ?? {}),
+  });
+}
+
 /** Desfaz o recebimento. A acao fica registrada no historico. */
 export function desfazerRecebimento(reservaId: string): Promise<{ ok: true }> {
   return pedir(`/api/admin/reservas/${reservaId}/recebimento`, {

@@ -1,5 +1,16 @@
 /** O que a agenda do painel troca com o servidor. */
 
+/*
+ * O TIPO DA CONFERENCIA VEM DO SERVIDOR, importado, e nao copiado aqui ao
+ * lado dos outros: e conta de dinheiro, e uma copia que envelhecesse deixaria
+ * a tela mostrando um campo que o servidor nao manda mais — sem erro nenhum.
+ * "import type" e apagado na compilacao, entao nada de lib vai para o
+ * navegador.
+ */
+import type { ConferenciaDoCaixa } from "@/lib/caixa-da-reserva";
+
+export type { ConferenciaDoCaixa };
+
 export type ItemDaAgenda = {
   tipo: "RESERVA" | "BLOQUEIO";
   id: string;
@@ -83,6 +94,17 @@ export type ReservaDetalhada = {
     pagoEm: string | null;
     formaPagamento: string | null;
   } | null;
+  /**
+   * O CAIXA CONCORDA COM A RESERVA? (01/12/2026)
+   *
+   * NULO é o normal: ou não houve recebimento no balcão, ou o que entrou é
+   * exatamente o que a reserva vale hoje. Vindo preenchido, a reserva mudou
+   * depois de paga — esticou, foi remarcada ou foi cancelada.
+   *
+   * Calculado no SERVIDOR, com o motivo já escrito: é conta de dinheiro, e
+   * refeita aqui ela viveria em dois lugares.
+   */
+  conferenciaDoCaixa: ConferenciaDoCaixa | null;
   historico: EntradaDeHistorico[];
 };
 
