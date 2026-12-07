@@ -30,7 +30,10 @@
  * MOTIVO e fica registrada no histórico de ações, igual à da reserva: sem a
  * prova, ninguém explica por que o caixa de um mês fechado mudou.
  */
-import type { Prisma } from "@/generated/prisma/client";
+// "Prisma" entra como VALOR, e nao so como tipo: o "instanceof" do erro
+// conhecido precisa da classe em tempo de execucao. Mesmo uso de
+// "salas-admin.ts", que ja distingue nome repetido de falha de verdade.
+import { Prisma } from "@/generated/prisma/client";
 import { TipoDeLancamento } from "@/generated/prisma/enums";
 
 import { registrarAcao, TipoDeAcao } from "./acoes";
@@ -1801,21 +1804,27 @@ export async function desvincular(
 
   /*
    * A COBRANÇA DE MENSALIDADE TAMBÉM SE DESVINCULA, e pela mesma razão da
-   * reserva: ela é criada UMA vez, não recalculada. Soltá-la é assumir o
-   * controle daquela linha — e o mês dela volta a poder ser gerado, porque o
-   * índice único só olha as linhas ainda ligadas ao contrato.
+   * reserva: ela é criada UMA vez, não recalculada. O caso de uso é a
+   * renegociação de um mês específico — solta, muda o valor, e o contrato
+   * segue intacto para os meses seguintes.
    *
-   * O caso de uso é a renegociação de um mês específico: solta, muda o valor,
-   * e o contrato segue intacto para os meses seguintes.
+   * A MEMÓRIA DO MÊS FICA, e isto é o ponto (corrigido em 01/12/2026).
    *
-   * A COMPETÊNCIA SAI JUNTO, obrigatoriamente: a trava do banco
-   * ("lancamento_competencia_com_contrato") recusa competência sem contrato —
-   * e com razão, porque ela sozinha deixaria a linha dizendo que cobre um mês
-   * de um contrato que ela não tem mais.
+   * "contratoOrigemId" e "competencia" NÃO são limpos: é por eles que a
+   * geração sabe que dezembro daquele contrato já foi cobrado. Limpando-os —
+   * como esta função fazia —, clicar em "gerar dezembro" outra vez criaria uma
+   * SEGUNDA cobrança ao lado da renegociada, e cada linha continuaria
+   * parecendo certa: uma é a renegociada, a outra é a do contrato.
+   *
+   * O que sai é só o VÍNCULO ATUAL ("contratoId"), que é o que decide se a
+   * linha ainda é a cobrança do contrato: ela some do extrato do mensalista,
+   * vira manual e fica editável. As duas travas do banco continuam satisfeitas
+   * — "lancamento_competencia_com_contrato" porque o contrato saiu, e
+   * "lancamento_competencia_com_origem" porque a competência ficou.
    */
   const salvo = await prisma.lancamento.update({
     where: { id },
-    data: { reservaId: null, contratoId: null, competencia: null },
+    data: { reservaId: null, contratoId: null },
     include: COM_OS_LIGADOS,
   });
 
@@ -2572,6 +2581,28 @@ export type RelatorioDaGeracao = {
  * caiu — quem sabe é quem olhou a conta. É o mesmo princípio do "Recebi no
  * balcão": o dinheiro entra no caixa quando uma pessoa diz que entrou.
  */
+/**
+ * E O INDICE UNICO BARRANDO, e nao uma falha de verdade?
+ *
+ * P2002 e o codigo do Prisma para "violou unicidade". Distinguir isto de
+ * qualquer outro erro e o que impede uma cobranca que nao nasceu de ser lida
+ * como "ja existia" — ver o "catch" em "gerarMensalidades".
+ */
+function ehDuplicidade(erro: unknown): boolean {
+  return (
+    erro instanceof Prisma.PrismaClientKnownRequestError && erro.code === "P2002"
+  );
+}
+
+/** O texto do erro para o relatorio, sem despejar a pilha inteira na tela. */
+function mensagemDoErro(erro: unknown): string {
+  if (erro instanceof Prisma.PrismaClientKnownRequestError) {
+    return `erro ${erro.code} do banco`;
+  }
+
+  return erro instanceof Error ? erro.message.split("\n")[0]! : "erro inesperado";
+}
+
 export async function gerarMensalidades(entrada: {
   /** "2026-12". */
   competencia: string;
@@ -2648,13 +2679,41 @@ export async function gerarMensalidades(entrada: {
       continue;
     }
 
+    /*
+     * A CONFERÊNCIA OLHA A MEMÓRIA, e não o vínculo atual.
+     *
+     * "contratoOrigemId" guarda de qual contrato era o mês cobrado, e o
+     * desvincular NÃO o limpa. Procurando por "contratoId", a cobrança
+     * renegociada — que foi solta de propósito — desapareceria da conferência
+     * e dezembro seria gerado outra vez, ao lado dela. Ver a migração
+     * "cobranca_lembra_o_mes".
+     */
     const jaExiste = await prisma.lancamento.findFirst({
-      where: { contratoId: contrato.id, competencia: entrada.competencia },
-      select: { id: true },
+      where: {
+        contratoOrigemId: contrato.id,
+        competencia: entrada.competencia,
+      },
+      select: { id: true, contratoId: true },
     });
 
     if (jaExiste) {
-      relatorio.jaExistiam += 1;
+      /*
+       * A DESVINCULADA ENTRA NO RELATÓRIO, em vez de somar em "já existia".
+       *
+       * O extrato do contrato está VAZIO naquele mês (a linha foi solta), e um
+       * "já existia" calado faria a equipe procurar uma cobrança que não está
+       * mais lá. O motivo diz onde ela foi.
+       */
+      if (jaExiste.contratoId === null) {
+        relatorio.pulados.push({
+          contratoId: contrato.id,
+          quem,
+          motivo:
+            "este mês já foi cobrado numa linha que foi desvinculada do contrato (renegociação) — ela está no caixa, fora do extrato do contrato",
+        });
+      } else {
+        relatorio.jaExistiam += 1;
+      }
       continue;
     }
 
@@ -2692,6 +2751,9 @@ export async function gerarMensalidades(entrada: {
           // NASCE PENDENTE: o sistema não sabe que o Pix caiu.
           pagoEm: null,
           contratoId: contrato.id,
+          // A MEMÓRIA, que o desvincular não limpa: é ela que impede cobrar
+          // este mês outra vez depois de uma renegociação.
+          contratoOrigemId: contrato.id,
           competencia: entrada.competencia,
           criadoPorId: entrada.operador?.id ?? null,
           criadoPorNome: entrada.operador?.nome ?? null,
@@ -2700,14 +2762,32 @@ export async function gerarMensalidades(entrada: {
 
       relatorio.criadas += 1;
       relatorio.totalCentavos += centavosDe(comoTexto(contrato.valorMensal)) ?? 0;
-    } catch {
+    } catch (problema) {
       /*
-       * O ÍNDICE ÚNICO BARROU: outra pessoa clicou em "gerar" no mesmo
-       * instante. Isto conta como "já existia", e não como erro — o resultado
-       * para a equipe é o mesmo, e derrubar a geração inteira por causa de uma
-       * linha faria as outras deixarem de nascer.
+       * SÓ A DUPLICIDADE É LIDA COMO "JÁ EXISTIA" (corrigido em 01/12/2026).
+       *
+       * P2002 é o índice único barrando: outra pessoa clicou em "gerar" no
+       * mesmo instante. O resultado para a equipe é o mesmo, então contar como
+       * "já existia" está certo.
+       *
+       * QUALQUER OUTRO ERRO VAI PARA O RELATÓRIO. O "catch" sem filtro que
+       * estava aqui engolia tudo e somava em "jaExistiam" — o número que a
+       * equipe lê como "está em ordem". Uma cobrança que não nascesse por
+       * outro motivo desapareceria em silêncio, e o mês ficaria sem aquele
+       * dinheiro sem ninguém saber.
+       *
+       * E ele continua NÃO derrubando a geração inteira: as outras cobranças
+       * do mês precisam nascer. O que muda é que a falha aparece.
        */
-      relatorio.jaExistiam += 1;
+      if (ehDuplicidade(problema)) {
+        relatorio.jaExistiam += 1;
+      } else {
+        relatorio.pulados.push({
+          contratoId: contrato.id,
+          quem,
+          motivo: `não foi possível gerar a cobrança: ${mensagemDoErro(problema)}`,
+        });
+      }
     }
   }
 

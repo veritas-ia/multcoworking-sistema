@@ -1349,6 +1349,24 @@ model Lancamento {
   /// continuaria parecendo certa.
   competencia String?
 
+  /// DE QUAL CONTRATO ERA O MES que esta linha cobriu — e a MEMORIA, e o
+  /// desvincular NAO a limpa.
+  ///
+  /// Sao duas perguntas diferentes, e por isso duas colunas: "contratoId"
+  /// responde "esta linha AINDA e a cobranca do contrato?" (e o que decide a
+  /// origem na tela e o extrato do mensalista); esta responde "que mes deste
+  /// contrato ja foi cobrado?".
+  ///
+  /// Juntar as duas numa so era o defeito: soltar a linha para renegociar
+  /// dezembro apagava as duas respostas de uma vez, e "gerar dezembro" criava
+  /// uma SEGUNDA cobranca ao lado da renegociada — com cada linha parecendo
+  /// certa. Ver a migracao "cobranca_lembra_o_mes".
+  ///
+  /// ELA NAO ENTRA em "lancamento_uma_origem_so": nao e uma origem. A linha
+  /// desvinculada e MANUAL, editavel, e so carrega a lembranca do mes.
+  contratoOrigemId String?         @map("contrato_origem_id")
+  contratoOrigem   ContratoMensal? @relation("CobrancasDaOrigem", fields: [contratoOrigemId], references: [id])
+
   /// O nome vai GRAVADO junto com a chave: o usuario pode ser desligado, e
   /// "alguem lancou isso" nao serve de explicacao seis meses depois.
   criadoPorId   String?  @map("criado_por_id")
@@ -1448,8 +1466,14 @@ model ContratoMensal {
   criadoEm     DateTime @default(now()) @map("criado_em") @db.Timestamptz(3)
   atualizadoEm DateTime @updatedAt @map("atualizado_em") @db.Timestamptz(3)
 
-  /// As cobrancas geradas. A trava de "uma por mes" esta no indice da migracao.
+  /// As cobrancas geradas e AINDA ligadas a este contrato. A desvinculada sai
+  /// desta lista, que e o que o extrato do mensalista mostra.
   cobrancas Lancamento[]
+
+  /// Todo mes deste contrato que JA FOI COBRADO, inclusive o que foi
+  /// desvinculado para renegociacao. E a memoria que impede cobrar o mesmo mes
+  /// duas vezes — ver "contratoOrigemId" em Lancamento.
+  mesesCobrados Lancamento[] @relation("CobrancasDaOrigem")
 
   @@index([clienteId])
   @@index([empresaId])

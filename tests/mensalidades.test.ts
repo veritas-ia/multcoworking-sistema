@@ -557,6 +557,189 @@ describe("gerar a mensalidade do mês", () => {
   });
 
   /**
+   * O MÊS RENEGOCIADO NÃO É COBRADO DE NOVO (01/12/2026).
+   *
+   * O CENÁRIO REAL: dezembro saiu por R$ 2.400, o cliente negociou R$ 1.800.
+   * A equipe desvincula a cobrança daquele mês e corrige o valor — é para isso
+   * que o "Desvincular" existe. O contrato segue intacto para janeiro.
+   *
+   * O DEFEITO: ao desvincular, a linha perdia o contrato E a competência, e a
+   * conferência de "já existe" procurava exatamente esses dois campos. Clicar
+   * em "gerar dezembro" outra vez — coisa normal, porque a tela existe para
+   * pegar mês esquecido — criava uma SEGUNDA cobrança de dezembro, de
+   * R$ 2.400, ao lado da renegociada. O cliente ficava com R$ 4.200 de
+   * dezembro, e CADA LINHA CONTINUAVA PARECENDO CERTA: uma é a renegociada,
+   * a outra é a do contrato. Ninguém descobriria olhando o caixa.
+   */
+  it("desvinculada, a cobrança do mês NÃO é gerada de novo", async () => {
+    const criado = await criarContrato(
+      { clienteId, valorMensal: "2400,00", diaVencimento: 10, inicio: "2026-01-01" },
+      AGORA,
+    );
+    if (!criado.ok) throw new Error("deveria criar");
+
+    await gerarMensalidades({ competencia: "2026-12", operador });
+    const cobranca = (await cobrancasDoContrato(criado.dados.id, AGORA))[0]!;
+
+    // A renegociação: solta do contrato e vira R$ 1.800.
+    await desvincular(cobranca.id, AGORA);
+    await editarLancamento(cobranca.id, { valor: "1800,00" }, AGORA);
+
+    // E agora alguém clica em "gerar dezembro" outra vez.
+    const denovo = await gerarMensalidades({
+      competencia: "2026-12",
+      operador,
+      agora: AGORA,
+    });
+    if (!denovo.ok) throw new Error(denovo.falha.motivo);
+
+    expect(denovo.dados.criadas).toBe(0);
+
+    /*
+     * E O RELATÓRIO EXPLICA, em vez de dizer "já existia".
+     *
+     * O extrato do contrato está VAZIO em dezembro (a linha foi solta), então
+     * um "já existia" calado faria a equipe procurar uma cobrança que não está
+     * mais lá. O motivo tem de dizer onde ela foi.
+     */
+    const pulado = denovo.dados.pulados.find(
+      (p) => p.contratoId === criado.dados.id,
+    );
+    expect(pulado).toBeDefined();
+    expect(pulado?.motivo).toContain("desvinculada");
+
+    // E o caixa tem UMA linha de dezembro, a renegociada.
+    const lista = await listarLancamentos({
+      de: "2026-12-01",
+      ate: "2026-12-31",
+      agora: AGORA,
+    });
+    expect(lista).toHaveLength(1);
+    expect(lista[0]?.valor).toBe("1800.00");
+  });
+
+  /**
+   * E O BANCO TAMBÉM RECUSA, não só a aplicação.
+   *
+   * Duas pessoas clicando em "gerar dezembro" no mesmo instante passariam
+   * pela conferência de "já existe" antes de qualquer uma gravar. Quem tranca
+   * nesse caso é o índice único — e ele precisa alcançar também a linha
+   * desvinculada, senão a corrida volta justamente no mês renegociado.
+   */
+  it("o banco recusa uma segunda cobrança do mês já desvinculado", async () => {
+    const criado = await criarContrato(
+      { clienteId, valorMensal: "2400,00", diaVencimento: 10, inicio: "2026-01-01" },
+      AGORA,
+    );
+    if (!criado.ok) throw new Error("deveria criar");
+
+    await gerarMensalidades({ competencia: "2026-12", operador });
+    const cobranca = (await cobrancasDoContrato(criado.dados.id, AGORA))[0]!;
+    await desvincular(cobranca.id, AGORA);
+
+    const categoria = await bancoDeTeste.categoriaFinanceira.findUniqueOrThrow({
+      where: { slug: "mensalidades" },
+      select: { id: true },
+    });
+
+    await expect(
+      bancoDeTeste.lancamento.create({
+        data: {
+          descricao: "ZZ pela porta dos fundos",
+          valor: "2400.00",
+          categoriaId: categoria.id,
+          clienteId,
+          vencimento: new Date("2026-12-10T00:00:00.000Z"),
+          contratoId: criado.dados.id,
+          contratoOrigemId: criado.dados.id,
+          competencia: "2026-12",
+        },
+      }),
+      // A MENSAGEM É CONFERIDA de propósito: sem isso, um campo escrito errado
+      // faria o teste passar por "argumento desconhecido" em vez de pela
+      // trava — verde pelo motivo errado, que é pior do que vermelho.
+    ).rejects.toThrow(/Unique constraint/);
+  });
+
+  /**
+   * DESVINCULAR NÃO TRANCA OS OUTROS MESES.
+   *
+   * A memória é do MÊS, e não do contrato: janeiro continua sendo gerado
+   * normalmente depois de dezembro ter sido renegociado. Sem este teste, uma
+   * trava larga demais faria o mensalista parar de ser cobrado para sempre —
+   * e ninguém notaria até faltar o dinheiro.
+   */
+  it("desvincular dezembro não impede gerar janeiro", async () => {
+    const criado = await criarContrato(
+      { clienteId, valorMensal: "2400,00", diaVencimento: 10, inicio: "2026-01-01" },
+      AGORA,
+    );
+    if (!criado.ok) throw new Error("deveria criar");
+
+    await gerarMensalidades({ competencia: "2026-12", operador });
+    const cobranca = (await cobrancasDoContrato(criado.dados.id, AGORA))[0]!;
+    await desvincular(cobranca.id, AGORA);
+
+    const janeiro = await gerarMensalidades({
+      competencia: "2027-01",
+      operador,
+      agora: AGORA,
+    });
+    if (!janeiro.ok) throw new Error(janeiro.falha.motivo);
+
+    expect(janeiro.dados.criadas).toBe(1);
+    expect(janeiro.dados.totalCentavos).toBe(240_000);
+  });
+
+  /**
+   * A FALHA DE VERDADE NÃO PODE SER LIDA COMO "JÁ EXISTIA" (01/12/2026).
+   *
+   * O "catch" sem filtro engolia QUALQUER erro da gravação e somava em
+   * "jaExistiam" — o número que a equipe lê como "está tudo em ordem". Uma
+   * cobrança que não nasceu por outro motivo desaparecia em silêncio, e o mês
+   * ficaria sem o dinheiro dela sem ninguém saber.
+   *
+   * A falha é provocada com um operador que não existe mais na tabela de
+   * usuários — o caso real de quem foi apagado com a tela ainda aberta. A
+   * chave estrangeira recusa a gravação, e o que importa não é esse caso em
+   * si: é que a recusa APAREÇA, com o motivo.
+   */
+  it("uma falha que não é duplicidade aparece no relatório, não em 'já existia'", async () => {
+    const criado = await criarContrato(
+      { clienteId, valorMensal: "2400,00", diaVencimento: 10, inicio: "2026-01-01" },
+      AGORA,
+    );
+    if (!criado.ok) throw new Error("deveria criar");
+
+    const feito = await gerarMensalidades({
+      competencia: "2026-12",
+      // Este usuário não existe: a cobrança guarda quem a lançou, e a chave
+      // estrangeira recusa um id que não está na tabela.
+      operador: {
+        id: "00000000-0000-0000-0000-000000000000",
+        nome: "ZZ Operador Apagado",
+      },
+      agora: AGORA,
+    });
+    if (!feito.ok) throw new Error(feito.falha.motivo);
+
+    expect(feito.dados.criadas).toBe(0);
+    // O ponto: NÃO pode ter sido contado como "já existia".
+    expect(feito.dados.jaExistiam).toBe(0);
+
+    const pulado = feito.dados.pulados.find(
+      (p) => p.contratoId === criado.dados.id,
+    );
+    expect(pulado).toBeDefined();
+    expect(pulado?.motivo).toContain("não foi possível");
+
+    // E nada entrou no caixa.
+    expect(
+      await listarLancamentos({ de: "2026-12-01", ate: "2026-12-31", agora: AGORA }),
+    ).toHaveLength(0);
+  });
+
+  /**
    * REAJUSTAR NÃO RETROAGE.
    *
    * O valor viaja para a cobrança e congela lá — mesma regra do valor da
