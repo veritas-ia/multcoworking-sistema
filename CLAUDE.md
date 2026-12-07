@@ -2634,3 +2634,150 @@ migrações** rodaram nela antes de qualquer coisa ir para a `main`:
 A branch `previa` e o app dela **não foram desligados**: é onde a próxima coisa nasce
 antes de chegar no sistema de verdade. Depois da junção as duas branches ficam iguais;
 a prévia segue com banco próprio, `CRON_ATIVO="false"` e as credenciais vazias.
+
+### Revisão antes do deploy da 2.0 — 7 correções (01 a 07/12/2026)
+
+> A versão 2.0 já estava na `main`, **mas ainda não foi para o ar**: o oficial roda a
+> versão de 16/11. Esta revisão leu o que atravessou (`adaa5aa^1..c69a9e7`) procurando
+> defeito de dinheiro e de acesso **antes** do deploy. Oito commits, de `49d6ce9` a
+> `d4f1f98`. Cada correção com teste provado vermelho antes e verde depois.
+
+| # | O que estava errado | Commit |
+|---|---|---|
+| 1 | a cota de horas de um cliente grudava no documento do próximo | `49d6ce9` |
+| 2 | contrato encerrado continuava descontando a cota de horas | `9d90cb8` |
+| 3 | a lista de demonstrativos dizia um total e o documento, outro | `4cbeea2` |
+| 4 | o Histórico de ações mostrava o caixa a quem não vê o financeiro | `e8845d7` + `416cca0` |
+| 5 | a rota aceitava editar linha automática do caixa | `1e71f32` |
+| 6 | o mês renegociado era cobrado duas vezes | `e26ac3b` |
+| 7 | o caixa não acompanhava a reserva que mudou depois de paga | `d4f1f98` |
+
+**O fio que liga quase todas:** a tela escondia o botão e **o servidor aceitava o
+pedido**. É a mesma lição já registrada no bloqueio do Jurídico — esconder o botão não
+para quem manda o pedido direto —, e ela reapareceu em três lugares diferentes do
+financeiro. Nenhum desses defeitos dava erro: cada linha continuava parecendo certa.
+
+#### O item 4 virou duas correções, e a segunda é consequência da primeira
+A primeira fechou o vazamento: `listarAcoes` passou a **exigir** o nível de acesso como
+argumento (o `tsc` apontou os 6 lugares que chamavam sem ele — era essa a garantia), a
+classificação virou um `Record` do enum inteiro, e **o tipo pedido é CRUZADO com o
+permitido**, nunca usado no lugar dele — era por aí que `?tipo=LANCAMENTO_EXCLUIDO`
+passava. Quem não vê o financeiro recebe **menos linhas, e não 403**: excluir reserva e
+mudar status é trabalho da própria recepção.
+
+A segunda consertou o que a primeira escondeu: o "desfazer recebimento" da recepcionista
+era gravado como `LANCAMENTO_EXCLUIDO`, então **a ação dela própria sumiu da tela dela**.
+Virou um tipo próprio (`RECEBIMENTO_DESFEITO`), em migração separada — o Postgres não
+deixa usar um valor de enum na mesma transação em que ele nasce. Os dois tipos ficam
+separados de propósito: o resumo de um carrega lado, categoria e fornecedor do caixa; o
+do outro, só o valor da reserva.
+
+#### O item 5: por que cada origem recusa uma coisa diferente
+| Origem | Editar | Marcar/desmarcar pagamento |
+|---|---|---|
+| manual | pode | pode |
+| **mensalidade** | não (é espelho do contrato) | **pode** — é o "Recebi" dela |
+| reserva | não | não (é "Desfazer o recebimento", na agenda) |
+| empório | não | não |
+- **O empório era o pior.** A sincronização reescreve só `descricao` e `valor`: uma
+  edição seria **sobrescrita em silêncio** no próximo consumo do dia, enquanto um
+  pagamento desmarcado **nunca voltaria** — o caixa passaria a negar para sempre dinheiro
+  que está na gaveta.
+- Toda recusa **diz onde se corrige**. E a tela chamava cobrança de aluguel de "do
+  empório", porque o tipo da tela não tinha `"MENSALIDADE"`.
+
+#### O item 6: uma coluna respondia duas perguntas
+`desvincular` limpava `contratoId` **e** `competencia`, e a conferência de "já cobrei este
+mês?" procurava justamente esse par. Resultado: gerar dezembro de novo criava uma segunda
+cobrança de R$ 2.400 ao lado da renegociada de R$ 1.800, **e as duas linhas pareciam
+certas** — o erro só apareceria no extrato do cliente, meses depois.
+
+Agora são duas colunas: `contrato_id` = "esta linha ainda é a cobrança do contrato?";
+`contrato_origem_id` = "**que mês já foi cobrado**", que fica para sempre. O índice único
+é dela, e é ele que pega os dois cliques simultâneos. A memória **não** entra em
+`lancamento_uma_origem_so`: linha desvinculada é MANUAL.
+
+Segundo defeito na mesma função: o `catch` pelado reportava **qualquer** falha como
+"já existiam". Conferido restaurando o `catch` antigo — o teste falhou com
+`expected 1 to be +0`, provando que o relatório dizia "já cobrado" sem nada ter sido
+criado.
+
+#### O item 7: A DECISÃO DO DONO — o sistema NÃO acerta sozinho
+Palavra dele: *"seria interessante acertar sozinho, porém com uma observação do que seria
+esse acréscimo e do por que o valor está diferente. Mas eu acho que o manual, de deixar a
+pessoa registrar, por enquanto, é mais seguro."*
+
+**E é a decisão certa:** acertar sozinho faria o caixa **afirmar que entrou dinheiro que
+ninguém recebeu**. O cliente pode ter ficado meia hora a mais e ido embora sem pagar — e
+nesse caso o número certo no caixa é R$ 40, não R$ 60. Quem sabe se o dinheiro entrou é
+quem estava no balcão.
+
+Então o sistema **mostra a diferença, explica de onde ela veio, e registra num clique**:
+- **O VALOR NÃO VEM DA TELA.** A rota não aceita valor: o servidor olha a reserva e o que
+  já entrou no caixa. Aceitar um número de quem chama devolveria o total digitado sem
+  conferência — a doença dos R$ 70 da planilha da Toca.
+- **O complemento é LINHA PRÓPRIA, não um aumento da linha ligada.** O caixa é lido pela
+  data de pagamento: engordar a primeira empurraria o dinheiro de hoje para um mês que
+  pode estar fechado. E foram **dois pagamentos de verdade**, em dois dias. (Além disso
+  `lancamentos.reservaId` é `@unique` — segunda linha ligada é impossível.)
+- **"Já complementei" fica no histórico da reserva** (ação `COMPLEMENTO`, com
+  `{ valor, lancamentoId }`), e não numa coluna nova: sem migração.
+- **Dois cliques simultâneos** são serializados por `pg_advisory_xact_lock(hashtext(id))`
+  dentro da transação — nenhum índice único pega duplicata de linha manual. É a mesma
+  trava que a criação de reserva já usa. Há teste com `Promise.all`.
+- **CANCELADA é caso à parte, e não diferença de valor.** Comparando valor com recebido,
+  a reserva cancelada daria diferença **zero** e o aviso nunca apareceria — escondendo
+  justamente o problema: o caixa tem o dinheiro de algo que não aconteceu. Ali a sobra é
+  o recebido inteiro.
+- **SOBRA NÃO TEM BOTÃO.** Devolver é conversa com o cliente, e pode não haver devolução
+  nenhuma. Um botão "devolver" transformaria essa conversa numa linha de caixa. A tela
+  manda lançar a saída à mão, explicando o caso.
+- **O aviso fica FORA dos blocos de status**, de propósito: o caso mais comum é a reserva
+  já **CONCLUIDA** (o cliente ficou mais tempo e a reserva terminou). Dentro do bloco de
+  reserva ativa, o aviso não apareceria na hora em que ele mais importa.
+- O motivo é escrito **no servidor** (`src/lib/caixa-da-reserva.ts`, módulo puro), e o
+  fallback **não inventa motivo**: sem mudança registrada, ele diz apenas que o valor
+  ficou diferente.
+
+### Ficou para DEPOIS do deploy da 2.0 — lista da revisão de 01/12/2026
+
+> Nada daqui é perda de dinheiro nem vazamento de acesso: é tela confusa, mensagem crua e
+> caso de corrida raro. Registrado para não se perder. **Nenhum item foi construído.**
+
+**Empório**
+1. **A contagem reconcilia contra o estoque de HOJE, não contra o dia da ficha.** Lançar
+   a ficha de três dias atrás depois de outros movimentos dá ajuste errado. O caminho
+   normal (ler a ficha de ontem hoje) está certo.
+2. **Consumo lançado errado não se corrige nem se apaga.** Hoje a saída é um movimento de
+   ajuste no estoque, que não desfaz a cobrança.
+3. **A "leitura anterior" do café é a mais recente de todas**, não a anterior ao dia da
+   ficha. Lançar uma ficha atrasada é recusado por "leitura menor que a anterior".
+
+**Agenda e caixa**
+4. **"Recebi no balcão" só aparece na reserva ATIVA**, não na CONCLUIDA — e nunca pergunta
+   a forma de pagamento (a rota aceita). O aviso do item 7 já aparece na concluída.
+5. **Dois cliques simultâneos em "Recebi" dão 500** (o índice único recusa o segundo). O
+   dinheiro **não** dobra; a tela é que mostra erro feio.
+
+**Financeiro e formulários**
+6. **Valor com ponto de milhar é recusado:** `"1.250,00"` não passa, só `"1250,00"` — e em
+   alguns caminhos o erro cru do Prisma chega à tela.
+7. **Data impossível (31/02) vira outra data em silêncio**, em vez de ser recusada.
+8. **Valor acima de 99.999.999 e quantidade de consumo sem teto dão 500** em vez de recusa
+   explicada.
+9. **`?meses=abc` derruba o painel do financeiro** em vez de cair no padrão.
+10. **A lista de cobranças do contrato fica em "Carregando…"** depois de um clique, quando
+    o pedido falha.
+11. **Erro de rede aparece como "nada encontrado"** em várias buscas — a equipe acha que o
+    cliente não existe.
+
+**Acesso**
+12. **Dois pedidos simultâneos podem furar a trava da "última pessoa com acesso ao
+    financeiro"** (e, do mesmo jeito, a da contagem do dia). A trava correta é do banco; a
+    da aplicação confere antes e grava depois.
+
+**Achado fora da revisão, no caminho**
+13. **A classe `bg-brand-yellow` não existe** (o token registrado é `--color-brand`, então
+    vale `bg-brand`). Em `etapa-nome.tsx` o botão escolhido do "é de empresa mensalista?"
+    fica sem o fundo amarelo — ainda se distingue pela borda preta e pelo negrito, mas não
+    é o visual desenhado. Classe de Tailwind que não existe **não dá erro nenhum**.
