@@ -2795,6 +2795,67 @@ Então o sistema **mostra a diferença, explica de onde ela veio, e registra num
     Por que importa mesmo assim: uma migração futura gerada pelo Prisma pode tentar
     "arrumar" isso sozinha e mexer em índice de tabela grande em produção. O conserto é
     uma migração escrita à mão que alinhe as duas pontas, de propósito.
+    **RESOLVIDO em 08/12/2026** — ver "O schema e o banco voltaram a bater". E o item era
+    mais grave do que esta anotação dizia: a diferença incluía **12 chaves estrangeiras**
+    que o banco tem como RESTRICT e o schema não declarava.
+
+### O schema e o banco voltaram a bater (08/12/2026)
+
+> Isto fecha o **item 14** da lista de pendências. Nenhuma linha de dado foi tocada: a
+> correção é quase toda **no schema**, que é um arquivo de texto, mais um índice novo
+> numa tabela de 30 linhas.
+
+#### O QUE ESTAVA EM JOGO, e não era "arrumação"
+`prisma migrate diff` apontava **34 diferenças** entre o que o `schema.prisma` declara e
+o que o banco tem de verdade — as mesmas em produção e na prévia, então antigas. A
+anotação do item 14 dizia que "quase tudo é o banco tendo mais do que o schema declara, o
+que não quebra nada". **Estava incompleta, e a parte que faltava é a perigosa.**
+
+**Doze chaves estrangeiras estão como `ON DELETE RESTRICT` no banco** — escritas à mão,
+de propósito, porque cada uma é uma decisão registrada neste arquivo ("empresa não se
+exclui", "área de atuação não se exclui", "categoria não se exclui"). **O schema não
+declarava nenhuma delas.** E o padrão do Prisma para relação opcional é `SET NULL`.
+
+Consequência: no dia em que alguém rodasse `prisma migrate dev` para qualquer coisa — uma
+coluna nova, um campo novo —, o Prisma geraria sozinho uma migração **rebaixando as 12 de
+RESTRICT para SET NULL**. Aí apagar uma empresa deixaria as reservas dela **de pé, com o
+dono em branco**, em silêncio. Ninguém pediu isso, ninguém leria a migração linha a linha,
+e o erro só apareceria num relatório meses depois, com reservas sem empresa.
+
+A mesma migração gerada **apagaria 6 índices** que existem no banco e o schema não
+declara, inclusive os de `reservas` — a tabela que mais cresce.
+
+#### O CONSERTO: declarar a verdade, não mudar o banco
+- **12 × `onDelete: Restrict`**, 1 × `onUpdate: NoAction`, 7 × `@default(now())`,
+  1 × `@unique` e **6 índices** passaram a estar escritos no schema. Zero mudança no banco:
+  o schema só passou a dizer o que já era.
+- **O único objeto que faltava de verdade** era o índice `(categoria, ordem)` em
+  `produtos` (30 linhas). Virou a migração `20261208100000_schema_e_banco_alinhados`, com
+  uma linha de SQL e um comentário longo explicando as 34 diferenças — para a próxima
+  pessoa não desfazer.
+- `prisma migrate diff` agora diz **"No difference detected."**
+
+#### DOIS DETALHES QUE QUASE PASSARAM
+- **O nome do índice tem de ser escrito à mão** (`map: "reservas_avaliacao_fim_idx"`): o
+  nome que o Prisma geraria sozinho seria
+  `reservas_avaliacao_enviada_em_avaliacao_nao_aplicavel_fim_idx`. Sem o `map`, o diff
+  continuaria pedindo para apagar um e criar o outro — ou seja, a correção não corrigiria.
+- **`clientes_empresa_id_fkey` foi deixada em paz de propósito.** Ela é `SET NULL` no banco
+  e `SET NULL` no Prisma — não estava na lista. Pôr `Restrict` ali "por simetria" criaria
+  uma diferença nova e mudaria uma regra que ninguém pediu para mudar.
+
+#### 4 TESTES, e eles existem porque a falha é silenciosa
+Nada aqui dá erro: uma chave rebaixada continua aceitando reserva, e um índice apagado só
+deixa a consulta lenta. Então os testes **leem o banco** (`information_schema`) e cobram:
+as 12 chaves existentes **e** RESTRICT; `telefones_empresa` ainda CASCADE (é a única que
+deve apagar em cascata); os 6 índices presentes; a trava única de `fotos_sala`.
+
+O teste das chaves **confere a lista de nomes inteira antes de olhar a regra de cada uma**.
+Sem isso, uma chave que desaparecesse passaria no teste — ele só olharia as que achou.
+
+**Conferido vermelho antes de verde:** o banco de teste foi degradado de propósito (uma
+chave rebaixada para SET NULL, um índice apagado, a trava única removida) e 3 dos 4 testes
+falharam, cada um apontando o seu. Depois o banco de teste foi restaurado.
 
 ### O ensaio das 7 correções na PRÉVIA (08/12/2026)
 

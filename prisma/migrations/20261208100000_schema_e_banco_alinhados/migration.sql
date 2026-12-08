@@ -1,0 +1,36 @@
+-- O SCHEMA E O BANCO DEIXARAM DE DISCORDAR (08/12/2026).
+--
+-- Achado na conferencia de antes do deploy dos reparos de 01/12: o
+-- `prisma migrate diff` acusava 34 diferencas entre o que o schema declara e o
+-- que o banco tem. A diferenca era IGUAL em producao e na previa, ou seja,
+-- antiga — nasceu de migracoes escritas a mao que criaram indices, travas e
+-- padroes que ninguem voltou para declarar no schema.
+--
+-- POR QUE ISSO ERA PERIGOSO, e nao so feio: no dia em que alguem rodasse
+-- `prisma migrate dev` para uma mudanca qualquer, o Prisma geraria sozinho uma
+-- migracao "de acerto" junto com ela — e essa migracao faria coisas que ninguem
+-- pediu:
+--
+--   * APAGARIA 6 indices (3 em `reservas`, 2 em `lancamentos`, 1 unico em
+--     `fotos_sala`). A rotina do convite de avaliacao e o caixa por competencia
+--     voltariam a varrer tabela inteira, e `fotos_sala` aceitaria duas linhas
+--     com o mesmo arquivo do Cloudinary;
+--   * REBAIXARIA 12 chaves estrangeiras de `ON DELETE RESTRICT` para
+--     `ON DELETE SET NULL`. Esta e a pior: RESTRICT e a decisao registrada
+--     ("empresa com reserva nao se apaga", "excluir nao existe, desliga-se").
+--     Com SET NULL, apagar uma empresa deixaria as reservas dela de pe com o
+--     dono em BRANCO, em silencio — o historico sumiria do relatorio sem erro
+--     nenhum, que e exatamente o que a regra existe para impedir.
+--
+-- O CONSERTO FOI QUASE TODO NO SCHEMA, de proposito: onde o BANCO estava certo
+-- (os 6 indices, as 12 chaves RESTRICT, o padrao de `atualizado_em` em 7
+-- tabelas), o que faltava era o schema DECLARAR aquilo. Nenhuma dessas
+-- declaracoes muda o banco — elas so tiram do Prisma a ideia de "arrumar".
+--
+-- Sobra UMA diferenca em que o schema estava certo e o banco nao tinha: o
+-- indice abaixo. Ele e declarado em `Produto` desde a Fase 15 e nenhuma
+-- migracao o criou. E a tela de produtos do emporio que ordena por categoria e
+-- ordem. Com 30 produtos nao muda nada de velocidade; entra para as duas pontas
+-- ficarem iguais, que e o ponto desta migracao.
+CREATE INDEX IF NOT EXISTS "produtos_categoria_ordem_idx"
+  ON "produtos" ("categoria", "ordem");

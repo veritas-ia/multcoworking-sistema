@@ -238,7 +238,7 @@ model FotoDaSala {
   sala   Sala   @relation(fields: [salaId], references: [id], onDelete: Cascade)
 
   /// Identificador no Cloudinary. E por ele que se apaga o arquivo de la.
-  publicId String @map("public_id")
+  publicId String @unique @map("public_id")
   /// Endereco da imagem, como o Cloudinary devolveu.
   url      String
   /// Ordem no carrossel. 1 aparece primeiro.
@@ -392,7 +392,7 @@ model Empresa {
 model TelefoneDaEmpresa {
   telefone  String  @id
   empresaId String  @map("empresa_id")
-  empresa   Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  empresa   Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   criadoEm DateTime @default(now()) @map("criado_em") @db.Timestamptz(3)
 
@@ -418,7 +418,7 @@ model Cliente {
   ativo Boolean @default(true)
 
   criadoEm     DateTime @default(now()) @map("criado_em") @db.Timestamptz(3)
-  atualizadoEm DateTime @updatedAt @map("atualizado_em") @db.Timestamptz(3)
+  atualizadoEm DateTime @default(now()) @updatedAt @map("atualizado_em") @db.Timestamptz(3)
 
   /// A EMPRESA em que esta pessoa trabalha.
   ///
@@ -525,9 +525,9 @@ model Demonstrativo {
   /// da Toca cobre o Matheus, o Vinicius e todo mundo que reservou no nome
   /// dela. Um documento por pessoa obrigaria a gestao a somar quatro a mao.
   clienteId String?  @map("cliente_id")
-  cliente   Cliente? @relation(fields: [clienteId], references: [id])
+  cliente   Cliente? @relation(fields: [clienteId], references: [id], onDelete: Restrict)
   empresaId String?  @map("empresa_id")
-  empresa   Empresa? @relation(fields: [empresaId], references: [id])
+  empresa   Empresa? @relation(fields: [empresaId], references: [id], onDelete: Restrict)
 
   /// O periodo coberto. NAO e mes fechado: o ciclo da Toca vai de 10/09 a
   /// 10/10, e o anterior ia de 12/08 a 10/09.
@@ -586,7 +586,7 @@ model Demonstrativo {
   enviadoEm DateTime? @map("enviado_em") @db.Timestamptz(3)
 
   criadoEm     DateTime @default(now()) @map("criado_em") @db.Timestamptz(3)
-  atualizadoEm DateTime @updatedAt @map("atualizado_em") @db.Timestamptz(3)
+  atualizadoEm DateTime @default(now()) @updatedAt @map("atualizado_em") @db.Timestamptz(3)
 
   @@index([clienteId, de])
   @@index([empresaId, de])
@@ -636,7 +636,7 @@ model Reserva {
   /// obrigatorio, e quem cobra isso e a aplicacao: a coluna precisa aceitar
   /// nulo por causa do passado.
   profissaoId String?          @map("profissao_id")
-  profissao   Profissao?       @relation(fields: [profissaoId], references: [id])
+  profissao   Profissao?       @relation(fields: [profissaoId], references: [id], onDelete: Restrict)
 
   /// A empresa que esta reserva pertence, respondida por quem reservou.
   ///
@@ -649,7 +649,7 @@ model Reserva {
   /// tambem a reserva antiga, criada antes de a pergunta existir. Para essas,
   /// o relatorio cai no vinculo do telefone (TelefoneDaEmpresa).
   empresaId String?  @map("empresa_id")
-  empresa   Empresa? @relation(fields: [empresaId], references: [id])
+  empresa   Empresa? @relation(fields: [empresaId], references: [id], onDelete: Restrict)
 
   /// QUEM e o cliente desta reserva (Fase 14).
   ///
@@ -703,6 +703,13 @@ model Reserva {
   @@index([recorrenciaId])
   @@index([confirmacaoEnviadaEm])
   @@index([clienteId])
+  /// Os tres de baixo tambem vieram de migracao escrita a mao. O primeiro e o que
+  /// faz a rotina do convite de avaliacao nao varrer as reservas todas; o nome
+  /// dele e curto no banco, e por isso precisa do `map` — o nome que o Prisma
+  /// geraria sozinho seria outro, e ele pediria para trocar o indice de lugar.
+  @@index([avaliacaoEnviadaEm, avaliacaoNaoAplicavel, fim], map: "reservas_avaliacao_fim_idx")
+  @@index([empresaId, inicio])
+  @@index([profissaoId])
   @@map("reservas")
 }
 
@@ -1174,7 +1181,7 @@ model ConsumoDoEmporio {
   /// So faz sentido no NA_HORA. No NA_MENSALIDADE fica nulo: ainda nao foi
   /// pago, e inventar uma forma agora seria dizer algo que nao aconteceu.
   formaPagamentoId String?           @map("forma_pagamento_id")
-  formaPagamento   FormaDePagamento? @relation(fields: [formaPagamentoId], references: [id])
+  formaPagamento   FormaDePagamento? @relation(fields: [formaPagamentoId], references: [id], onDelete: Restrict)
 
   criadoPorId String?  @map("criado_por_id")
   criadoPor   Usuario? @relation(fields: [criadoPorId], references: [id])
@@ -1227,7 +1234,7 @@ model CategoriaFinanceira {
   ordem Int
 
   criadoEm     DateTime @default(now()) @map("criado_em") @db.Timestamptz(3)
-  atualizadoEm DateTime @updatedAt @map("atualizado_em") @db.Timestamptz(3)
+  atualizadoEm DateTime @default(now()) @updatedAt @map("atualizado_em") @db.Timestamptz(3)
 
   lancamentos Lancamento[]
 
@@ -1253,7 +1260,7 @@ model Fornecedor {
   observacao String?
 
   criadoEm     DateTime @default(now()) @map("criado_em") @db.Timestamptz(3)
-  atualizadoEm DateTime @updatedAt @map("atualizado_em") @db.Timestamptz(3)
+  atualizadoEm DateTime @default(now()) @updatedAt @map("atualizado_em") @db.Timestamptz(3)
 
   lancamentos Lancamento[]
 
@@ -1291,19 +1298,19 @@ model Lancamento {
 
   /// De quem veio (entrada) — o cadastro, nunca um nome digitado.
   clienteId String?  @map("cliente_id")
-  cliente   Cliente? @relation(fields: [clienteId], references: [id])
+  cliente   Cliente? @relation(fields: [clienteId], references: [id], onDelete: Restrict)
 
   /// A empresa, quando a conta e dela e nao de uma pessoa.
   empresaId String?  @map("empresa_id")
-  empresa   Empresa? @relation(fields: [empresaId], references: [id])
+  empresa   Empresa? @relation(fields: [empresaId], references: [id], onDelete: Restrict)
 
   /// Para quem foi (saida).
   fornecedorId String?     @map("fornecedor_id")
-  fornecedor   Fornecedor? @relation(fields: [fornecedorId], references: [id])
+  fornecedor   Fornecedor? @relation(fields: [fornecedorId], references: [id], onDelete: Restrict)
 
   /// Opcional: um lancamento previsto ainda nao tem forma definida.
   formaPagamentoId String?           @map("forma_pagamento_id")
-  formaPagamento   FormaDePagamento? @relation(fields: [formaPagamentoId], references: [id])
+  formaPagamento   FormaDePagamento? @relation(fields: [formaPagamentoId], references: [id], onDelete: Restrict)
 
   /// O dia combinado, no relogio de Sao Paulo. Sem hora de proposito: ninguem
   /// vence as 14h32.
@@ -1374,7 +1381,7 @@ model Lancamento {
   criadoPorNome String?  @map("criado_por_nome")
 
   criadoEm     DateTime @default(now()) @map("criado_em") @db.Timestamptz(3)
-  atualizadoEm DateTime @updatedAt @map("atualizado_em") @db.Timestamptz(3)
+  atualizadoEm DateTime @default(now()) @updatedAt @map("atualizado_em") @db.Timestamptz(3)
 
   /// O caixa e sempre lido por periodo: estes dois indices sao os que o fluxo
   /// de caixa e o painel usam.
@@ -1384,6 +1391,12 @@ model Lancamento {
   @@index([clienteId])
   @@index([empresaId])
   @@index([fornecedorId])
+  /// Os dois de baixo foram criados a mao pela migracao do financeiro e o schema
+  /// nao os declarava. Sem a declaracao, uma migracao gerada pelo Prisma pediria
+  /// para APAGA-LOS, e a consulta de caixa por competencia e a do dia do emporio
+  /// voltariam a varrer a tabela inteira. Declarados, as duas pontas concordam.
+  @@index([competencia])
+  @@index([emporioDia])
   @@map("lancamentos")
 }
 
@@ -1412,7 +1425,7 @@ model Espaco {
   observacao String?
 
   criadoEm     DateTime @default(now()) @map("criado_em") @db.Timestamptz(3)
-  atualizadoEm DateTime @updatedAt @map("atualizado_em") @db.Timestamptz(3)
+  atualizadoEm DateTime @default(now()) @updatedAt @map("atualizado_em") @db.Timestamptz(3)
 
   contratos ContratoMensal[]
 
@@ -1433,15 +1446,15 @@ model ContratoMensal {
   /// demonstrativo ja aceita os dois desde 11/11, e pela mesma razao: "Para:
   /// Toca Imobiliaria" no cabecalho e a empresa, nao uma pessoa.
   clienteId String?  @map("cliente_id")
-  cliente   Cliente? @relation(fields: [clienteId], references: [id])
+  cliente   Cliente? @relation(fields: [clienteId], references: [id], onDelete: Restrict)
 
   empresaId String?  @map("empresa_id")
-  empresa   Empresa? @relation(fields: [empresaId], references: [id])
+  empresa   Empresa? @relation(fields: [empresaId], references: [id], onDelete: Restrict)
 
   /// O espaco ocupado. NULO e legitimo: ha mensalista que paga pelo acesso e
   /// pelas horas inclusas, sem sala propria.
   espacoId String? @map("espaco_id")
-  espaco   Espaco? @relation(fields: [espacoId], references: [id])
+  espaco   Espaco? @relation(fields: [espacoId], references: [id], onDelete: Restrict)
 
   valorMensal Decimal @map("valor_mensal") @db.Decimal(10, 2)
 
@@ -1464,7 +1477,7 @@ model ContratoMensal {
   observacao String?
 
   criadoEm     DateTime @default(now()) @map("criado_em") @db.Timestamptz(3)
-  atualizadoEm DateTime @updatedAt @map("atualizado_em") @db.Timestamptz(3)
+  atualizadoEm DateTime @default(now()) @updatedAt @map("atualizado_em") @db.Timestamptz(3)
 
   /// As cobrancas geradas e AINDA ligadas a este contrato. A desvinculada sai
   /// desta lista, que e o que o extrato do mensalista mostra.
