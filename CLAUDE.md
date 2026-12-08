@@ -2782,6 +2782,20 @@ Então o sistema **mostra a diferença, explica de onde ela veio, e registra num
     fica sem o fundo amarelo — ainda se distingue pela borda preta e pelo negrito, mas não
     é o visual desenhado. Classe de Tailwind que não existe **não dá erro nenhum**.
 
+**Achado na conferência antes do deploy de 08/12/2026**
+14. **O schema do Prisma e o banco não batem exatamente** (`prisma migrate diff`), e a
+    diferença é **idêntica em produção e na prévia** — é antiga, não vem dos reparos.
+    Quase tudo é o banco tendo **mais** do que o schema declara, o que não quebra nada:
+    índices extras em `reservas` e `lancamentos`, uma trava única em `fotos_sala`, e
+    `atualizado_em` com padrão no banco que o schema não declara (o Prisma preenche pelo
+    `@updatedAt`, então o padrão nem é usado). As chaves estrangeiras aparecem como
+    "removida e acrescentada" nas mesmas colunas — é ruído de nome, não mudança.
+    **O único objeto que o código pede e o banco NÃO tem** é o índice `(categoria, ordem)`
+    em `produtos`, tabela de 30 linhas: sem efeito prático.
+    Por que importa mesmo assim: uma migração futura gerada pelo Prisma pode tentar
+    "arrumar" isso sozinha e mexer em índice de tabela grande em produção. O conserto é
+    uma migração escrita à mão que alinhe as duas pontas, de propósito.
+
 ### O ensaio das 7 correções na PRÉVIA (08/12/2026)
 
 > Os 9 commits de 01 e 07/12 foram para a branch `previa` **antes** da `main`, por
@@ -2845,3 +2859,32 @@ testar a recusa de uma trava num banco com dados reais sem deixar marca.
   branch nunca tinha recebido a junção da 2.0 (`adaa5aa`) nem o `c69a9e7`.
 - A senha do banco da prévia foi lida para um arquivo temporário e **apagada no fim**;
   ela nunca passou pela tela.
+
+
+### O deploy dos 7 reparos no oficial (08/12/2026)
+- **No ar às 17:01, commit `b8b5281`**, pelo push na `main` (deploy automático). 53
+  migrações aplicadas, 0 falhadas, 0 linhas de erro no log.
+- **Nenhum dado se mexeu:** hash do conteúdo de **11 tabelas** idêntico antes e depois
+  (reservas, clientes, empresas, demonstrativos, lançamentos, usuários, ações, espaços,
+  salas, profissões, consumos). 269 reservas antes e depois.
+- As duas migrações **não tinham o que religar em produção** (1 lançamento, nenhum
+  contrato). O religamento foi ensaiado na `previa`, que tinha 2 cobranças com contrato.
+- Backup manual antes, com quatro provas:
+  `producao-antes-dos-reparos-01-12-2026-12-08-1658.sql.gz`.
+
+#### A DATA DA IMAGEM NÃO PROVA QUE O DEPLOY ACONTECEU
+A regra de conferência era "a imagem é nova?". Aqui ela **não mudou para a data de
+agora**: a `main` tinha o mesmo código que a `previa` já havia construído às 13:20, o
+build saiu bit a bit igual, e o **Docker reaproveitou a imagem** — as duas tags apontam
+para o mesmo id (`52ad40af2c8d`). A data ficou sendo a da construção da prévia.
+
+**O que prova, e na ordem certa:**
+1. `docker ps` — o container subiu agora (aqui: 17:01:12);
+2. `docker logs` — as migrações aplicadas e o "Ready";
+3. o site abrindo;
+4. **uma rota NOVA pedida sem login: 401 significa que ela existe; 404 seria código
+   velho no ar.** Foi a prova mais direta de que o código novo estava rodando.
+
+Isto não é um defeito do deploy — é um defeito da **conferência**. Ela passaria também
+num caso em que o deploy NÃO tivesse acontecido, se a data já estivesse diferente por
+outro motivo.
