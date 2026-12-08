@@ -2781,3 +2781,67 @@ Então o sistema **mostra a diferença, explica de onde ela veio, e registra num
     vale `bg-brand`). Em `etapa-nome.tsx` o botão escolhido do "é de empresa mensalista?"
     fica sem o fundo amarelo — ainda se distingue pela borda preta e pelo negrito, mas não
     é o visual desenhado. Classe de Tailwind que não existe **não dá erro nenhum**.
+
+### O ensaio das 7 correções na PRÉVIA (08/12/2026)
+
+> Os 9 commits de 01 e 07/12 foram para a branch `previa` **antes** da `main`, por
+> decisão do dono. Dois deles trazem migração, e nenhuma havia sido ensaiada com
+> dados reais. A `main` ficou intocada em `c69a9e7` (a 2.0 no ar) durante todo o ensaio.
+
+#### Por que a prévia é o lugar certo deste ensaio, e não uma cópia qualquer
+**Produção não tem as linhas que a migração religa.** Medido em 08/12: 1 lançamento
+(do empório), **nenhum com contrato**, nenhum contrato cadastrado. O
+`UPDATE ... WHERE contrato_id IS NOT NULL` de `cobranca_lembra_o_mes` não encostaria
+em nada ali.
+
+**O banco da prévia tem 2 cobranças de mensalidade com contrato** (novembro e dezembro
+de 2026, do mesmo contrato). Ou seja: é lá que o religamento tem o que religar, e o
+ensaio deixa de ser cerimônia.
+
+**Isto tem prazo.** Quando a equipe cadastrar os contratos das salas mensais e gerar as
+cobranças, produção passa a ter essas linhas. A janela em que esta migração é inofensiva
+no oficial é AGORA; depois, o ensaio volta a ser obrigatório pela regra de sempre.
+
+#### O resultado
+| Conferência | Resultado |
+|---|---|
+| as 2 migrações | aplicadas, 53 no total, **0 falhadas** |
+| hash do conteúdo de 6 tabelas | **idêntico** antes e depois |
+| as 2 cobranças | ganharam `contrato_origem_id` = o contrato certo |
+| linha sem contrato que ganhou memória | **0** |
+| índice, trava e valor de enum novos | os quatro no lugar |
+| site, login, `/admin/*` protegido | ok, 0 linhas de erro no log |
+
+As seis tabelas com hash: clientes, reservas, demonstrativos, contratos_mensais,
+consumos_emporio e **as 19 colunas antigas de lancamentos** — hashear a tabela inteira
+mudaria o número só por existir coluna nova, e não provaria nada.
+
+#### O DEFEITO DO ITEM 6 FOI REPRODUZIDO COM OS DADOS REAIS, e é o que valeu o ensaio
+Encenado o caso de verdade: dezembro desvinculado (renegociado) e, depois, alguém
+clicando em "gerar dezembro" outra vez.
+
+| | Resultado |
+|---|---|
+| **com** a trava nova | recusado pelo banco |
+| **sem** ela (removida só dentro do ensaio) | passou: **2 cobranças de dezembro, R$ 4.800** |
+
+É exatamente o que a correção descreve — duas linhas, cada uma parecendo certa, e o
+cliente com o dobro da mensalidade. **Teste que passa prova que o código está certo; isto
+prova que o defeito existia.** Vale repetir o método: ensaio de migração deve tentar
+fazer a coisa errada, não só conferir que a certa ainda funciona.
+
+#### COMO ENSAIAR SEM GRAVAR NADA
+As duas tentativas rodaram dentro de `BEGIN; … ROLLBACK;`, **inclusive o `DROP INDEX`** —
+no PostgreSQL a criação e remoção de índice também é transacional, então a trava volta ao
+lugar sozinha. Depois dos ensaios o hash foi conferido de novo: **idêntico**. Dá para
+testar a recusa de uma trava num banco com dados reais sem deixar marca.
+
+#### Detalhes que custaram atenção
+- **A primeira tentativa recusou pela trava ERRADA.** Mexer na competência de uma linha
+  que ainda tem contrato cai na trava antiga (`lancamentos_contrato_competencia_key`), e
+  isso não prova nada sobre a nova. O defeito só existe na linha **desvinculada** — foi
+  preciso simular o desvincular primeiro.
+- A `previa` estava 11 commits atrás e o push foi **avanço direto**, sem mesclagem: a
+  branch nunca tinha recebido a junção da 2.0 (`adaa5aa`) nem o `c69a9e7`.
+- A senha do banco da prévia foi lida para um arquivo temporário e **apagada no fim**;
+  ela nunca passou pela tela.
