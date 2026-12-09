@@ -2853,6 +2853,16 @@ deve apagar em cascata); os 6 índices presentes; a trava única de `fotos_sala`
 O teste das chaves **confere a lista de nomes inteira antes de olhar a regra de cada uma**.
 Sem isso, uma chave que desaparecesse passaria no teste — ele só olharia as que achou.
 
+#### NO AR: prévia e produção, 09/12/2026 (commit `f9aed10`)
+Levado **primeiro à prévia** e só depois à `main`, embora a migração fosse inofensiva —
+ela tem **uma instrução só**, um `CREATE INDEX` numa tabela de 30 produtos, e não encosta
+em linha nenhuma. Nos dois: **54 migrações aplicadas, 0 falhadas**, o índice no lugar, as
+**21 chaves RESTRICT** de pé, site 200, rota protegida 401, **0 linhas de erro no log** e
+`prisma migrate diff` dizendo **"No difference detected."** dentro do container. Em
+produção, 275 reservas, com hash do conteúdo de reservas, clientes e lançamentos gravado.
+O backup diário das 03:00 do próprio dia serviu de rede — não houve backup manual, porque
+um `CREATE INDEX` não tem como perder dado.
+
 **Conferido vermelho antes de verde:** o banco de teste foi degradado de propósito (uma
 chave rebaixada para SET NULL, um índice apagado, a trava única removida) e 3 dos 4 testes
 falharam, cada um apontando o seu. Depois o banco de teste foi restaurado.
