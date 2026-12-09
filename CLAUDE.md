@@ -35,6 +35,10 @@ Substitui agenda física. Usada por clientes (área pública) e pela equipe (pai
   feriados e domingos sozinha.
 - Proibido sobrepor reservas na mesma sala. Trava no banco, não só na aplicação.
 - Cliente pode cancelar/reagendar apenas com mais de 12h de antecedência.
+  **MUDA quando a cobrança por cancelamento for construída** (regra aprovada em
+  09/12/2026): o cliente passa a cancelar a qualquer hora, pagando 50% dentro de 24h e
+  100% dentro de 12h, e deixa de remarcar sozinho dentro de 24h. Ver "Cancelamento
+  cobrado". Até lá, vale o que está escrito nesta linha.
 - Admin pode cancelar/reagendar sempre, inclusive dentro das 12h.
 - Status: CONFIRMADA, REAGENDADA, CANCELADA, CONCLUIDA.
 - Preço por hora configurável por sala; cálculo proporcional em blocos de 30 min.
@@ -2403,8 +2407,10 @@ linha vem da categoria, nunca do sinal do valor.
   é trabalho de uma sentada no painel.
 - **O telefone do balcão está vinculado à Prestare** em `telefones_empresa`. Está errado
   — ele não é de ninguém — e deve ser removido no painel.
-- **O cancelamento dentro de 24h com 50% + link do Pix**: pedido do dono, ainda não
-  planejado.
+- **O cancelamento dentro de 24h com 50% + link do Pix**: ~~ainda não planejado~~ —
+  **planejado e aprovado em 09/12/2026**, ver "Cancelamento cobrado". O Pix ficou como
+  **CNPJ copiável**, e não como link: link com valor dentro exigiria conta de cobrança no
+  banco, ou seja, entrar em sistema de pagamento.
 
 ### O vínculo com a empresa fica onde a equipe está olhando (11/11/2026)
 - **Pergunta do dono, olhando a tela dos telefones do balcão:** *"como que eu incluo o
@@ -2738,6 +2744,153 @@ Então o sistema **mostra a diferença, explica de onde ela veio, e registra num
 - O motivo é escrito **no servidor** (`src/lib/caixa-da-reserva.ts`, módulo puro), e o
   fallback **não inventa motivo**: sem mudança registrada, ele diz apenas que o valor
   ficou diferente.
+
+### Cancelamento cobrado — regra aprovada em 09/12/2026 (ainda NÃO construído)
+
+> **ISTO SUBSTITUI a regra "Cliente pode cancelar/reagendar apenas com mais de 12h de
+> antecedência"**, das Regras de negócio. O cliente passa a poder cancelar **a qualquer
+> momento**, inclusive na hora da reserva — pagando. Registrado como mudança autorizada,
+> e não como exceção aberta por engano. Veio de um pedido do dono do coworking, levado
+> pela recepcionista em áudio.
+
+#### O PROBLEMA, na voz da recepcionista
+*"A Giovanna Fono cancelou hoje de manhã a consulta das 6h da tarde, então vai ser
+cobrada, mas eu cancelei no sistema. Na hora de tirar o relatório vai parecer que ela não
+veio, só que ela vai ter que pagar porque cancelou fora do horário."*
+
+Ela está certa, e foi conferido no código: reserva CANCELADA fica **fora de tudo que é
+cobrança** — não entra no demonstrativo (`demonstrativos.ts:223`), não entra nas horas por
+cliente (`relatorios.ts:446`) e o "Recebi no balcão" a recusa (`financeiro.ts:1485`). Isso
+está certo pela regra "hora desmarcada não é hora usada". **O que faltava era um terceiro
+caminho:** o cancelamento que continua sendo cobrado. A equipe só tinha duas saídas ruins —
+cancelar (perde a cobrança) ou deixar de pé (a agenda mente dizendo que a pessoa veio).
+
+**Medido em produção em 08/12/2026:** das 42 canceladas, **30 foram canceladas com menos de
+24h** e 25 com menos de 12h. O caso não é raro.
+
+#### A TABELA DA COBRANÇA (palavra do dono)
+| Quando o cliente cancela | Cobrança |
+|---|---|
+| mais de **24h** antes | nada |
+| **24h ou menos**, até 12h | **50%** do valor da reserva |
+| **12h ou menos**, até a hora da reserva | **100%** do valor |
+
+- O valor é **o congelado na reserva**, nunca um recálculo pela tabela de hoje.
+- **A COBRANÇA NUNCA É ZERADA POR UMA RESERVA NOVA.** Palavra do dono: *"ela pode reservar
+  novamente uma outra data, só que ela precisa pagar. Não vai zerar ela, não vai isentar ela
+  da reserva cancelada, em nenhuma hipótese."* A reserva nova é outra coisa; a taxa da
+  cancelada continua de pé. **Não existe crédito, não existe abatimento** — e isto fica
+  escrito porque "aproveitar o valor na próxima" é exatamente o que alguém acrescentaria
+  depois achando que é gentileza.
+- **O SISTEMA MARCA SOZINHO** (decisão do dono, entre três opções). Todo cancelamento dentro
+  da janela já nasce com o valor gravado; ninguém precisa lembrar de marcar.
+
+#### NÃO EXISTE "REMARCAR" DENTRO DE 24H PARA O CLIENTE
+Hoje cancelar e remarcar passam pela **mesma porta** de 12h (`minhas-reservas.ts:181`, e o
+`:296` exige que o horário NOVO também esteja a mais de 12h). Deixando como está, **a regra
+da cobrança não valeria nada**: faltando 21h o cliente clicaria em "Remarcar", jogaria a
+reserva para a semana seguinte **sem pagar**, e depois cancelaria essa com folga, de graça.
+Ele teria desistido faltando 21 horas e pagado zero.
+
+A decisão do dono é **o cliente cancela e faz uma reserva nova**, pagando a taxa. Então
+dentro de 24h a tela **não oferece remarcar** — só cancelar, com o valor na frente. É a
+mudança menor possível: essa linha já existia em 12h e só se move para 24h.
+
+**A recepção continua sem prazo nenhum**, como sempre foi: ela remarca de graça quando faz
+sentido (sala quebrada, problema do coworking). Essa é a porta humana, e é o que atende quem
+só quer empurrar uma hora — o cliente liga. **Fica registrado que ela é também a última porta
+aberta:** remarcar pelo balcão dentro de 24h não gera cobrança, e quem decide é uma pessoa.
+
+#### A AGENDA: o cancelamento de graça SOME, o cobrado FICA EM VERMELHO
+Pedido do dono, com o exemplo dele: *"você vai ter uma reunião amanhã 18h. Eu cancelo agora,
+some do sistema. Agora, se eu entro às 21h e cancelo, o meu nome fica lá, Vinícius, e vai
+ficar em vermelho."*
+
+| Cancelamento | Na agenda |
+|---|---|
+| mais de 24h antes (de graça) | **some**. Nem "cancelado", nem nome riscado |
+| dentro de 24h (cobrado) | **fica em vermelho**, com a hora do cancelamento, quantas horas faltavam e o valor |
+
+- **O horário continua aparecendo LIVRE** para outro cliente marcar, nos dois casos — o dono
+  confirmou que isso já funciona e *"não está tendo problema"*.
+- **O dado que falta JÁ EXISTE.** Conferido em produção: das 43 canceladas, **43 têm
+  `cancelado_em` gravado**, e esse campo **já viaja até a tela** (`tipos.ts:80`) — só nunca
+  foi desenhado. É por isso que a recepcionista abre o WhatsApp para saber a que horas a
+  pessoa cancelou: a informação está a um passo da tela.
+- Hoje toda cancelada aparece igual, com **o nome riscado e borda vermelha**
+  (`cores.ts:25`) — exatamente o *"só fica riscado lá"* do áudio, sem distinguir a que se
+  cobra da que não.
+- **O SISTEMA FAZ A CONTA, não a equipe.** O dono pediu a hora *"para a gente poder fazer a
+  conta"*; como o sistema já sabe o valor e a hora, o bloco diz direto
+  *"cancelada faltando 11 h · cobrar R$ 20,00 (50%)"*. Mesma regra da casa desde os R$ 70
+  cobrados a mais da planilha da Toca: nenhum total é digitado nem calculado de cabeça.
+- **Cancelamento de graça some por padrão, mas com uma chavinha "mostrar canceladas"** no
+  dia. Sem ela a equipe perderia o botão **"Desfazer cancelamento"**, que só existe clicando
+  no bloco, e um cancelamento feito por engano ficaria sem volta.
+
+#### O PIX: CNPJ COPIÁVEL (decisão do dono, 09/12/2026)
+Campo em Configurações → Mensagens com a **chave Pix (o CNPJ da Mult)**, que a mensagem de
+cancelamento cobrado leva junto com o valor. Foi o escolhido entre quatro:
+- **CNPJ copiável** — o escolhido. É o que a plaquinha do empório já diz. Zero integração;
+- "Pix Copia e Cola" sem valor — também serviria, e o campo do painel aceita trocar depois;
+- **foto do QR code** — o sistema já sabe mandar imagem (o PDF do demonstrativo), mas o QR
+  de valor fixo não serve: o valor muda a cada cancelamento;
+- **link com o valor dentro** — exigiria conta de cobrança no banco, ou seja, entrar em
+  sistema de pagamento, que o MVP decidiu não ter.
+
+#### ONDE O DINHEIRO TEM DE APARECER
+- **demonstrativo** (o caso da Giovanna, que paga no fim do mês): linha própria,
+  *"Cancelamento fora do prazo · 11/12 18h · R$ 20,00"*. **Não vira "hora usada" e não come a
+  cota de horas do plano** — ela não usou a sala;
+- **"Recebi no balcão"**: passa a aceitar a cancelada, **pelo valor cobrado**, não pelo cheio;
+- **faturamento do cliente e da empresa**: entra, porque é dinheiro de verdade. **As horas
+  continuam fora** — "hora desmarcada não é hora usada" segue valendo, e é o que mantém os
+  dois números da tela sem se contradizer.
+
+#### O QUE NÃO RETROAGE
+As **43 reservas já canceladas** não são cobradas nem reclassificadas. A regra vale daqui
+para frente — mandar conta para quem cancelou sob outra regra seria indefensável.
+
+#### Série recorrente: só a ocorrência iminente cobra
+Cancelar uma série inteira de 17 datas não gera 17 taxas: as outras 16 estão longe, e só a
+próxima cai dentro da janela. É o resultado certo e sai de graça do desenho — fica escrito
+para ninguém "consertar" depois.
+
+#### AINDA EM ABERTO, e o dono vai decidir (09/12/2026)
+**O que fazer quando o número automático fica errado ou injusto.** São dois problemas
+diferentes, e juntá-los num botão só seria errado:
+1. **a hora está errada** — e isto vai acontecer toda semana. A cliente manda mensagem às 10h
+   de segunda pedindo para cancelar a reserva de terça às 18h (faltavam 32h, sem cobrança), e
+   a recepcionista só vê e cancela no sistema às 16h de terça. O sistema grava a hora em que
+   **ele** foi mexido, não a hora em que **a cliente pediu**, e cobraria 100% de quem fez tudo
+   certo. A saída proposta não é dispensar, é **a recepção informar quando o cliente pediu** —
+   ela já vai olhar o WhatsApp de qualquer forma (*"eu tenho que entrar no WhatsApp para ver
+   que horas a pessoa mandou mensagem"*). O dado fica **certo**, em vez de remendado;
+2. **a hora está certa, mas o coworking decide não cobrar** — o ar quebrou e foi o coworking
+   que pediu para desmarcar, ou é cortesia a um mensalista antigo. Aí é **"dispensar esta
+   cobrança", com motivo obrigatório** e registro no Histórico de ações, igual à exclusão de
+   reserva.
+
+Tratar o caso 1 como dispensa faria o histórico dizer "a equipe perdoou essa cliente" quando
+a verdade é que **ela nunca devia nada** — e o relatório passaria a parecer que o coworking
+perdoa muita gente, quando só estava consertando a própria digitação.
+
+**Consequência de construir antes dessa decisão:** até ela existir, cancelamento registrado
+com atraso cobra errado, e a equipe **vê** o erro na agenda mas não tem como consertar. Por
+isso isto nasce na **prévia**, e só vai ao oficial depois que o dono olhar e decidir.
+
+#### O plano, em cinco partes
+- **A — a conta e a marcação.** Coluna na reserva com o valor cobrado **congelado** no
+  instante do cancelamento (em centavos, calculado no servidor — a rota não aceita valor).
+  Status continua CANCELADA: inventar status novo mexeria na agenda, nos relatórios e nas
+  travas todas. Os três números (24h, 12h, 50%) editáveis em Configurações → Parâmetros.
+- **B — a agenda.** O que está acima: o de graça sai da vista, o cobrado fica em vermelho com
+  hora, horas que faltavam e valor.
+- **C — a tela do cliente.** Cancelar liberado a qualquer hora, com o valor na frente **antes**
+  de confirmar; "Remarcar" escondido dentro de 24h, explicando que é pela recepção.
+- **D — o dinheiro aparecendo** (demonstrativo, "Recebi no balcão", faturamento).
+- **E — as mensagens.** Modelo próprio de cancelamento cobrado, com valor e chave Pix, e a
+  política de cancelamento reescrita com as duas faixas.
 
 ### Ficou para DEPOIS do deploy da 2.0 — lista da revisão de 01/12/2026
 
