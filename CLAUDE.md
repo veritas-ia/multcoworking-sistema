@@ -3325,3 +3325,63 @@ bastou pedir uma rota que não existe.
 - **A lição:** parâmetro editável no painel **não tem o valor do seed**. Antes de
   escrever "a janela é de X horas" neste arquivo, ler `configuracoes` no banco de
   produção. O número do código é o de uma instância recém-criada, e mais nada.
+
+### O cancelamento cobrado foi para o OFICIAL (11/12/2026)
+
+> Decisão do dono, no mesmo dia da construção: *"isso tudo que você fez foi na prévia
+> só, cara. O ideal já seria mandar tudo pro principal mesmo."* A `previa` recebeu o
+> código às 13:56 e o oficial às 14:30 — o ensaio com dados reais aconteceu na prévia
+> meia hora antes, como a regra da casa pede.
+
+- **No ar às 14:30:16 (São Paulo), commit `64bc6bf`**, pelo push na `main`. A `main`
+  ficou **idêntica à `previa`** (avanço direto, sem mesclagem).
+- **58 migrações aplicadas, 0 falhadas**, 0 linhas de erro no log, site e as rotas
+  públicas em 200, `prisma migrate diff` dizendo **"No difference detected."** dentro do
+  container.
+- Backup manual antes, com quatro provas: abre, dump **completo**, 36 tabelas, **280
+  reservas** dentro —
+  `/opt/backups/multcoworking/producao-antes-do-cancelamento-cobrado-12-11-1427.sql.gz`.
+
+#### NENHUM DADO SE MEXEU, e provar isso exigiu o hash das colunas ANTIGAS
+O hash da tabela inteira **mudou** em `reservas` e `demonstrativos`, e isso assustou por
+um instante. Não era dado: `to_jsonb(linha)` passa a trazer as colunas novas (todas
+vazias), então o texto da linha muda **por existir coluna nova**. É a mesma armadilha já
+registrada no deploy de 24/11 ("hashear a tabela inteira mudaria o número só por existir
+coluna nova").
+
+A comparação certa foi **restaurar o backup num banco temporário** e hashear lá as
+mesmas colunas, subtraindo as novas do lado de produção (`to_jsonb(t) - 'coluna'`):
+
+| Tabela | Hash das colunas antigas |
+|---|---|
+| reservas (280) | `046121b0…` antes **e** depois |
+| demonstrativos (8) | `0169fa3d…` antes **e** depois |
+
+Clientes, lançamentos, empresas, usuários e ações registradas: hash da tabela inteira
+**idêntico**, porque nenhuma coluna nasceu nelas. O banco temporário foi apagado depois.
+
+#### O que a migração mudou em produção, e o que não mudou
+| | |
+|---|---|
+| `templates_mensagem` | 11 → **12** (o `cancelamento_cobrado`) |
+| `configuracoes` | 12 → **15** (os dois prazos novos e a `chavePix`) |
+| `reservas` | 4 colunas novas, **todas vazias**; 3 travas novas |
+| `demonstrativos` | 1 coluna nova, vazia |
+| `janelaCancelamentoHoras` | **24 antes e 24 depois** — o `UPDATE` não mudou número |
+| 45 canceladas | **0 com taxa, 0 dispensadas** — a regra não retroagiu |
+
+**A regra nova NÃO apertou prazo de ninguém em produção — ela abriu o que estava
+fechado.** Desde 22/09 o oficial rodava com janela de 24h, então o cliente não conseguia
+cancelar nem remarcar dentro de 24h de jeito nenhum. Agora ele cancela, pagando.
+
+#### A chave Pix nasceu VAZIA, e isso é o estado normal
+O sistema não inventa chave. Enquanto estiver em branco, o cliente cobrado **recebe a
+mensagem de todo jeito**, só sem o Pix dentro, e pede na recepção — há teste de que
+`{{pix}}` não aparece escrito no meio da frase. **Falta a equipe colar o CNPJ** em
+Configurações → Mensagens.
+
+#### O "dispensar esta cobrança" foi junto, sem a confirmação escrita do dono
+A última palavra dele sobre isso foi *"ainda deixa pendente"*, e o push de hoje levou o
+botão. **Foi decisão de levar tudo**, dita por ele — não descuido. Fica registrado para
+quem procurar: se ele não quiser, tirar é só esconder a ação; o valor dispensado nunca
+foi apagado do banco, então nada se perde.
