@@ -1,12 +1,11 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
-import { ChaveTemplate } from "@/generated/prisma/enums";
 import { respostaErro } from "@/lib/api";
+import { avisarDoCancelamento } from "@/lib/aviso-de-cancelamento";
 import { prisma } from "@/lib/prisma";
 import { cancelarSerie } from "@/lib/recorrencias";
-import { dataAmigavelDe, horaLocalDe } from "@/lib/tempo";
-import { dispararMensagem } from "@/lib/whatsapp";
+import { acompanharEnvio } from "@/lib/whatsapp";
 
 import { operadorDaRequisicao } from "../../../operador";
 
@@ -50,19 +49,18 @@ export async function POST(
     return respostaErro(404, resultado.falha.motivo, resultado.falha.codigo);
   }
 
+  // SO A OCORRENCIA IMINENTE COBRA. Cancelar uma serie de 17 datas nao gera 17
+  // taxas: as outras 16 estao longe da janela. Quem conta e o motor; aqui a
+  // lista diz apenas para quais ocorrencias a mensagem leva valor e Pix.
+  const taxaPor = new Map(resultado.dados.taxas.map((taxa) => [taxa.reservaId, taxa.cobranca]));
+
   for (const reserva of antes) {
-    dispararMensagem({
-      chave: ChaveTemplate.reserva_cancelada,
-      telefone: reserva.telefone,
-      reservaId: reserva.id,
-      variaveis: {
-        nome: reserva.nomeCliente,
-        sala: reserva.sala.nome,
-        data: dataAmigavelDe(reserva.inicio),
-        inicio: horaLocalDe(reserva.inicio),
-        fim: horaLocalDe(reserva.fim),
-      },
-    });
+    acompanharEnvio(
+      avisarDoCancelamento(
+        { ...reserva, sala: reserva.sala.nome },
+        taxaPor.get(reserva.id) ?? null,
+      ),
+    );
   }
 
   return NextResponse.json({ canceladas: resultado.dados.canceladas });

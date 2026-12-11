@@ -3,7 +3,9 @@
  *
  * O que estes testes protegem, em ordem de importancia:
  *  1. ninguem ve nem mexe na reserva de outra pessoa;
- *  2. a regra das 12h e aplicada NO SERVIDOR — burlar a tela nao adianta;
+ *  2. o prazo do REMARCAR e aplicado NO SERVIDOR — burlar a tela nao adianta.
+ *     Cancelar, desde 09/12/2026, nao tem prazo: tem PRECO (ver
+ *     "cancelamento-cobrado.test.ts");
  *  3. cancelar e reagendar exigem um codigo NOVO do WhatsApp na hora;
  *  4. cancelar devolve o horario para a agenda de verdade.
  *
@@ -229,7 +231,7 @@ describe("o cliente so ve as proprias reservas", () => {
 // 2. A regra das 12h, aplicada no servidor
 // =============================================================================
 
-describe("regra das 12h no cancelamento", () => {
+describe("cancelamento do cliente: sem prazo, com preco", () => {
   it("cancela quando falta MAIS de 12h", async () => {
     const id = await criarReserva({ telefone: EU, data: QUARTA, inicio: "10:00", fim: "11:00" });
     await codigoValidoPara(EU);
@@ -248,8 +250,11 @@ describe("regra das 12h no cancelamento", () => {
     expect(reserva?.canceladoEm).not.toBeNull();
   });
 
-  it("RECUSA quando faltam 12h ou menos, mesmo com codigo bom", async () => {
-    // Reserva hoje as 17:00; agora sao 09:00 -> faltam 8h.
+  it("ACEITA faltando 8h, e COBRA o valor inteiro (regra de 09/12/2026)", async () => {
+    // Reserva hoje as 17:00; agora sao 09:00 -> faltam 8h, dentro das 12h.
+    //
+    // Este teste trocou de lado de proposito: ate 09/12/2026 ele exigia a
+    // RECUSA. O cliente passou a poder cancelar a qualquer hora, pagando.
     const id = await criarReserva({ telefone: EU, data: SEGUNDA, inicio: "17:00", fim: "18:00" });
     await codigoValidoPara(EU);
 
@@ -260,14 +265,15 @@ describe("regra das 12h no cancelamento", () => {
       rota(id),
     );
 
-    expect(resposta.status).toBe(422);
-    await expect(resposta.json()).resolves.toMatchObject({ codigo: "FORA_DO_PRAZO" });
+    expect(resposta.status).toBe(200);
 
     const reserva = await bancoDeTeste.reserva.findUnique({ where: { id } });
-    expect(reserva?.status).toBe(StatusReserva.CONFIRMADA);
+    expect(reserva?.status).toBe(StatusReserva.CANCELADA);
+    expect(reserva?.cancelamentoPercentual).toBe(100);
+    expect(reserva?.cancelamentoValor?.toFixed(2)).toBe("50.00");
   });
 
-  it("a lista marca podeAlterar de acordo com o prazo", async () => {
+  it("a lista separa REMARCAR (com prazo) de CANCELAR (sempre, com preco)", async () => {
     await criarReserva({ telefone: EU, data: QUARTA, inicio: "10:00", fim: "11:00" });
     await criarReserva({ telefone: EU, data: SEGUNDA, inicio: "17:00", fim: "18:00" });
 
@@ -277,13 +283,27 @@ describe("regra das 12h no cancelamento", () => {
       )
     ).json();
 
-    const porData = new Map(
-      corpo.futuras.map((r: { data: string; podeAlterar: boolean }) => [r.data, r.podeAlterar]),
-    );
+    type NaTela = {
+      data: string;
+      podeRemarcar: boolean;
+      podeCancelar: boolean;
+      cobrancaSeCancelarAgora: { percentual: number; valor: string } | null;
+    };
 
-    expect(porData.get(SEGUNDA)).toBe(false); // faltam 8h
-    expect(porData.get(QUARTA)).toBe(true); // faltam mais de 2 dias
-    expect(corpo.janelaCancelamentoHoras).toBe(12);
+    const porData = new Map(corpo.futuras.map((r: NaTela) => [r.data, r]));
+    const hoje = porData.get(SEGUNDA) as NaTela;
+    const daQuarta = porData.get(QUARTA) as NaTela;
+
+    // Faltam 8h: nao remarca sozinho, MAS cancela — pagando 100%.
+    expect(hoje.podeRemarcar).toBe(false);
+    expect(hoje.podeCancelar).toBe(true);
+    expect(hoje.cobrancaSeCancelarAgora).toEqual({ percentual: 100, valor: "50.00" });
+
+    // Faltam mais de dois dias: remarca, cancela e nao paga nada.
+    expect(daQuarta.podeRemarcar).toBe(true);
+    expect(daQuarta.cobrancaSeCancelarAgora).toBeNull();
+
+    expect(corpo.janelaCancelamentoHoras).toBe(24);
   });
 
   it("nao cancela duas vezes", async () => {

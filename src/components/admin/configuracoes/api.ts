@@ -241,14 +241,25 @@ export function buscarTemplates(
   templates: TemplateNaTela[];
   maximoDeCaracteres: number;
   linkAvaliacao: string;
+  chavePix: string;
 }> {
   return pedir("/api/admin/templates", { signal: sinal });
 }
 
-export function salvarLinkDeAvaliacao(link: string): Promise<{ linkAvaliacao: string }> {
+export type TextosDasMensagens = { linkAvaliacao: string; chavePix: string };
+
+export function salvarLinkDeAvaliacao(link: string): Promise<TextosDasMensagens> {
   return pedir("/api/admin/templates", {
     method: "PATCH",
     body: JSON.stringify({ link }),
+  });
+}
+
+/** A chave Pix do cancelamento cobrado. Vazia = a mensagem sai sem ela. */
+export function salvarChavePix(chavePix: string): Promise<TextosDasMensagens> {
+  return pedir("/api/admin/templates", {
+    method: "PATCH",
+    body: JSON.stringify({ chavePix }),
   });
 }
 

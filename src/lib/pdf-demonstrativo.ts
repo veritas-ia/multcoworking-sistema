@@ -482,6 +482,31 @@ export async function gerarPdfDoDemonstrativo(
     caneta.y -= 18;
   }
 
+  /*
+   * OS CANCELAMENTOS COBRADOS, uma linha cada (09/12/2026).
+   *
+   * UMA LINHA POR CANCELAMENTO, e nao um total agrupado: o cliente precisa
+   * reconhecer QUAL reserva gerou cada cobranca, com dia e horario. Um
+   * "Cancelamentos · R$ 60,00" seria exatamente o tipo de total sem
+   * conferencia que este documento existe para acabar.
+   *
+   * Vem depois do emporio e antes das linhas digitadas: continua sendo coisa
+   * que o SISTEMA calculou.
+   */
+  for (const cancelamento of dados.cancelamentos) {
+    const dia = cancelamento.dia.split("-").reverse().slice(0, 2).join("/");
+
+    garantirEspaco(caneta, 18);
+    escrever(
+      caneta,
+      `Cancelamento fora do prazo · ${dia} ${cancelamento.inicio}–${cancelamento.fim}` +
+        ` · ${cancelamento.sala} · ${cancelamento.percentual}%`,
+      COL_DIA,
+    );
+    escreverADireita(caneta, comoDinheiro(cancelamento.valorCentavos), COL_HORAS);
+    caneta.y -= 18;
+  }
+
   for (const linha of dados.linhasExtras) {
     const valor = comoDinheiro(Math.round(Number(linha.valor || "0") * 100));
     const medir = (trecho: string): number =>

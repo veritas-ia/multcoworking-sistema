@@ -30,6 +30,8 @@ export const dynamic = "force-dynamic";
 const Corpo = z.object({
   duracaoMinimaMinutos: z.number().int(),
   janelaCancelamentoHoras: z.number().int(),
+  cancelamentoCobrancaIntegralHoras: z.number().int(),
+  cancelamentoCobrancaParcialPercentual: z.number().int(),
   antecedenciaMinimaMinutos: z.number().int(),
   antecedenciaMaximaDias: z.number().int(),
   maximoReservasAtivas: z.number().int(),

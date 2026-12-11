@@ -117,8 +117,38 @@ export function excluirReservaComoAdmin(
   });
 }
 
-export function cancelarComoAdmin(id: string): Promise<{ id: string }> {
-  return pedir(`/api/admin/reservas/${id}/cancelar`, { method: "POST" });
+/**
+ * CANCELA a reserva pelo painel.
+ *
+ * `pedidoEm` e QUANDO O CLIENTE PEDIU, no relogio de Sao Paulo
+ * ("2026-12-11T10:30"), para a cobranca sair da faixa certa quando a recepcao
+ * registra o cancelamento depois. Ausente = agora.
+ */
+export function cancelarComoAdmin(
+  id: string,
+  pedidoEm?: string,
+): Promise<{ id: string }> {
+  return pedir(`/api/admin/reservas/${id}/cancelar`, {
+    method: "POST",
+    body: JSON.stringify(pedidoEm ? { pedidoEm } : {}),
+  });
+}
+
+/**
+ * DISPENSA a cobranca de um cancelamento.
+ *
+ * O motivo e obrigatorio: daqui a seis meses ninguem lembra por que aquela
+ * cliente nao foi cobrada, e sem explicacao o relatorio pareceria dizer que o
+ * coworking perdoa todo mundo.
+ */
+export function dispensarCobranca(
+  id: string,
+  motivo: string,
+): Promise<{ id: string; valorDispensado: string }> {
+  return pedir(`/api/admin/reservas/${id}/dispensar-cobranca`, {
+    method: "POST",
+    body: JSON.stringify({ motivo }),
+  });
 }
 
 export function reagendarComoAdmin(

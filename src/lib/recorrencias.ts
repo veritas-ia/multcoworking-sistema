@@ -19,6 +19,12 @@
  * de fora, com o motivo.
  */
 import { FrequenciaRecorrencia, OrigemReserva, StatusReserva } from "@/generated/prisma/enums";
+import {
+  contarCancelamento,
+  emCentavosDeReais,
+  linhaDaCobranca,
+  marcaDoCancelamento,
+} from "@/lib/cancelamento-cobrado";
 import { garantirCliente } from "@/lib/clientes";
 import {
   datasDaSerie,
@@ -30,7 +36,11 @@ import {
   lembrarEmpresaDoTelefone,
 } from "@/lib/empresas";
 import { recusaDaProfissao } from "@/lib/profissoes";
-import { calcularValor, validarReserva } from "@/lib/disponibilidade";
+import {
+  calcularValor,
+  regrasDoCancelamento,
+  validarReserva,
+} from "@/lib/disponibilidade";
 import { historicoCom } from "@/lib/historico-reserva";
 import { prisma } from "@/lib/prisma";
 import { ehConflitoDeHorario } from "@/lib/reservas";
@@ -256,7 +266,21 @@ export async function criarSerie(entrada: {
 export async function cancelarSerie(entrada: {
   recorrenciaId: string;
   operador: Operador;
-}): Promise<Resultado<{ canceladas: number; telefone: string | null }>> {
+}): Promise<
+  Resultado<{
+    canceladas: number;
+    telefone: string | null;
+    /**
+     * As taxas, por reserva, para a rota saber QUAL mensagem mandar.
+     *
+     * So as cobradas entram. Quem nao esta aqui foi de graca e recebe o texto
+     * de sempre. Devolver isto e o que impede a rota de recontar a taxa por
+     * conta dela: duas contas do mesmo numero e como comecam dois valores que
+     * discordam.
+     */
+    taxas: { reservaId: string; cobranca: { percentual: number; valor: string } }[];
+  }>
+> {
   const recorrencia = await prisma.recorrencia.findUnique({
     where: { id: entrada.recorrenciaId },
     select: { id: true, telefone: true },
@@ -277,12 +301,29 @@ export async function cancelarSerie(entrada: {
     select: { id: true, historicoAlteracoes: true, salaId: true, inicio: true, fim: true, valor: true },
   });
 
+  // A TAXA E CONTADA POR OCORRENCIA, e nao pela serie.
+  //
+  // Cancelar uma serie de 17 datas NAO gera 17 taxas: as outras 16 estao
+  // longe, e so a mais proxima cai dentro da janela. Isso sai de graca de
+  // contar cada uma com o inicio dela — e fica escrito aqui para ninguem
+  // "consertar" depois achando que faltou cobrar as demais.
+  const regras = await regrasDoCancelamento();
+  const taxas: { reservaId: string; cobranca: { percentual: number; valor: string } }[] = [];
+
   for (const reserva of futuras) {
+    const conta = contarCancelamento({
+      inicio: reserva.inicio,
+      pedidoEm: agora,
+      valorCentavos: emCentavosDeReais(reserva.valor.toFixed(2)),
+      regras,
+    });
+
     await prisma.reserva.update({
       where: { id: reserva.id },
       data: {
         status: StatusReserva.CANCELADA,
         canceladoEm: agora,
+        ...marcaDoCancelamento(agora, conta),
         historicoAlteracoes: historicoCom(reserva.historicoAlteracoes, {
           em: agora.toISOString(),
           acao: "CANCELADA",
@@ -295,9 +336,20 @@ export async function cancelarSerie(entrada: {
             fim: reserva.fim.toISOString(),
             valor: reserva.valor.toFixed(2),
           },
+          ...linhaDaCobranca(conta, agora),
         }),
       },
     });
+
+    if (conta.faixa !== "LIVRE") {
+      taxas.push({
+        reservaId: reserva.id,
+        cobranca: {
+          percentual: conta.percentual,
+          valor: (conta.valorCentavos / 100).toFixed(2),
+        },
+      });
+    }
   }
 
   await prisma.recorrencia.update({
@@ -307,7 +359,7 @@ export async function cancelarSerie(entrada: {
 
   return {
     ok: true,
-    dados: { canceladas: futuras.length, telefone: recorrencia.telefone },
+    dados: { canceladas: futuras.length, telefone: recorrencia.telefone, taxas },
   };
 }
 

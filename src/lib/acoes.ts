@@ -55,6 +55,11 @@ export const AREA_DA_ACAO: Record<TipoDeAcao, "agenda" | "financeiro"> = {
   // — e a recepcionista precisa ver a prova do que ela mesma fez. O resumo
   // leva o valor DA RESERVA, que ela ja ve na agenda, e nada do caixa.
   [TipoDeAcao.RECEBIMENTO_DESFEITO]: "agenda",
+  // Dispensar a taxa de um cancelamento e decisao tomada NA AGENDA, no cartao
+  // da reserva, por quem atendeu o cliente. O resumo leva o valor DA RESERVA,
+  // que a recepcionista ja ve ali do lado, e nada do caixa. Escondido dela, a
+  // equipe nao teria como conferir uma dispensa que ela mesma fez.
+  [TipoDeAcao.COBRANCA_CANCELAMENTO_DISPENSADA]: "agenda",
   // O resumo desta carrega o lado, o valor, a categoria e o fornecedor.
   [TipoDeAcao.LANCAMENTO_EXCLUIDO]: "financeiro",
 };

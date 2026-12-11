@@ -69,6 +69,28 @@ export type LinhaDoEmporio = {
   valorCentavos: number;
 };
 
+/**
+ * UM CANCELAMENTO COBRADO no periodo (regra do dono, 09/12/2026).
+ *
+ * E o caso da Giovanna: cancelou de manha a reserva das 18h, nao usou a sala,
+ * e paga. Antes disto a reserva cancelada ficava FORA de tudo que e cobranca,
+ * e a equipe tinha duas saidas ruins — cancelar (e perder a cobranca) ou
+ * deixar de pe (e a agenda dizer que a pessoa veio).
+ *
+ * NAO E HORA USADA: soma no total, mas nao entra nas horas e nao consome a
+ * cota do plano. Ver a coluna "cancelamentos" no schema.
+ */
+export type LinhaDeCancelamento = {
+  /** O dia da RESERVA cancelada, nao o do cancelamento. */
+  dia: string;
+  sala: string;
+  inicio: string;
+  fim: string;
+  /** 50 ou 100, do jeito que estava gravado na reserva. */
+  percentual: number;
+  valorCentavos: number;
+};
+
 export type Demonstrativo = {
   id: string | null;
   /** Preenchido quando o documento e de UMA PESSOA. */
@@ -110,12 +132,21 @@ export type Demonstrativo = {
    * Nulo quando nao ha consumo no periodo — nesse caso a linha nem aparece.
    */
   emporio: LinhaDoEmporio | null;
+  /**
+   * OS CANCELAMENTOS COBRADOS do periodo. Vazio e o caso normal.
+   *
+   * Separados das horas de proposito: a pessoa nao usou a sala. Juntar faria
+   * um cancelamento comer horas da cota que o cliente ainda pode usar.
+   */
+  cancelamentos: LinhaDeCancelamento[];
   linhasExtras: LinhaExtra[];
   /**
    * O valor das horas, em centavos. Com preco combinado, e horas x preco;
    * sem ele, e a SOMA do valor congelado em cada reserva.
    */
   valorDasHorasCentavos: number;
+  /** A soma dos cancelamentos cobrados, em centavos. */
+  valorDosCancelamentosCentavos: number;
   /** A soma das linhas extras, em centavos. */
   valorDasLinhasCentavos: number;
   /** O que o sistema calculou, em centavos. */
@@ -282,6 +313,7 @@ export async function montarDoPeriodo(entrada: {
         : null;
 
   const emporio = await emporioDoPeriodo(alvo, entrada.de, entrada.ate);
+  const cancelamentos = await cancelamentosDoPeriodo(alvo, entrada.de, entrada.ate);
 
   return {
     ok: true,
@@ -296,11 +328,64 @@ export async function montarDoPeriodo(entrada: {
       valorHora,
       itens,
       emporio,
+      cancelamentos,
       linhasExtras: entrada.linhasExtras ?? [],
       totalAjustado: entrada.totalAjustado ?? null,
       enviadoEm: null,
     }),
   };
+}
+
+/**
+ * OS CANCELAMENTOS COBRADOS do periodo.
+ *
+ * O FILTRO TEM TRES CONDICOES, e cada uma deixa de fora um caso diferente:
+ *   - `cancelamentoValor` preenchido: o cancelamento de graca (mais de 24h de
+ *     antecedencia) nao gera linha nenhuma — nao ha o que cobrar;
+ *   - `cancelamentoDispensadoEm` nulo: o que a equipe PERDOOU nao volta pela
+ *     porta do demonstrativo. Sem esta condicao, dispensar no painel nao
+ *     impediria a cobranca de sair na fatura — e ninguem desconfiaria;
+ *   - o periodo e pelo INICIO DA RESERVA, igual as horas. Pelo instante do
+ *     cancelamento, uma reserva de dezembro cancelada em novembro cairia no
+ *     documento errado e discordaria da agenda.
+ *
+ * Numa EMPRESA entram os de todos os clientes ligados a ela, mesma regra das
+ * reservas e do emporio.
+ */
+async function cancelamentosDoPeriodo(
+  alvo: { filtro: Prisma.ReservaWhereInput },
+  de: DataLocal,
+  ate: DataLocal,
+): Promise<LinhaDeCancelamento[]> {
+  const reservas = await prisma.reserva.findMany({
+    where: {
+      ...alvo.filtro,
+      status: StatusReserva.CANCELADA,
+      cancelamentoValor: { not: null },
+      cancelamentoDispensadoEm: null,
+      inicio: {
+        gte: instanteDe(de, "00:00"),
+        lt: instanteDe(somarDias(ate, 1), "00:00"),
+      },
+    },
+    select: {
+      inicio: true,
+      fim: true,
+      cancelamentoPercentual: true,
+      cancelamentoValor: true,
+      sala: { select: { nome: true } },
+    },
+    orderBy: { inicio: "asc" },
+  });
+
+  return reservas.map((reserva) => ({
+    dia: dataLocalDe(reserva.inicio),
+    sala: reserva.sala.nome,
+    inicio: horaLocalDe(reserva.inicio),
+    fim: horaLocalDe(reserva.fim),
+    percentual: reserva.cancelamentoPercentual ?? 0,
+    valorCentavos: emCentavos(reserva.cancelamentoValor!.toFixed(2)),
+  }));
 }
 
 /**
@@ -573,6 +658,7 @@ function montar(bruto: {
   cotaHoras: number | null;
   itens: ItemDoDemonstrativo[];
   emporio: LinhaDoEmporio | null;
+  cancelamentos: LinhaDeCancelamento[];
   linhasExtras: LinhaExtra[];
   totalAjustado: string | null;
   enviadoEm: Date | null;
@@ -600,9 +686,22 @@ function montar(bruto: {
     0,
   );
 
+  /*
+   * OS CANCELAMENTOS ENTRAM NO TOTAL, e so nele.
+   *
+   * Nao entram em "horas" (a pessoa nao usou a sala) e por isso tambem nao
+   * passam por "descontarACota": tratados como hora, um cancelamento comeria
+   * horas que o cliente ainda tem direito de usar no mes.
+   */
+  const valorDosCancelamentosCentavos = bruto.cancelamentos.reduce(
+    (soma, linha) => soma + linha.valorCentavos,
+    0,
+  );
+
   const totalCalculadoCentavos =
     valorDasHorasCentavos +
     valorDasLinhasCentavos +
+    valorDosCancelamentosCentavos +
     (bruto.emporio?.valorCentavos ?? 0);
 
   // QUEM RESERVOU. Sai dos itens congelados, e nao de uma consulta nova:
@@ -637,6 +736,7 @@ function montar(bruto: {
     porPessoa,
     porSala,
     valorDasHorasCentavos,
+    valorDosCancelamentosCentavos,
     valorDasLinhasCentavos,
     totalCalculadoCentavos,
     totalCentavos:
@@ -723,6 +823,10 @@ export async function salvar(entrada: {
       // CONGELA o empório junto com a tabela de horas: um lançamento feito
       // depois não pode mudar o documento que o cliente recebeu.
       emporio: dados.emporio ?? Prisma.DbNull,
+      // CONGELA tambem os cancelamentos cobrados. Vazio vira NULO: a coluna
+      // nula quer dizer "nao houve", que e o que todo documento antigo diz.
+      cancelamentos:
+        dados.cancelamentos.length > 0 ? dados.cancelamentos : Prisma.DbNull,
       linhasExtras: dados.linhasExtras,
       totalAjustado: dados.totalAjustado || null,
     };
@@ -774,6 +878,7 @@ function documentoDaLinha(linha: {
   valorHora: Prisma.Decimal | null;
   cotaHoras: number | null;
   emporio: Prisma.JsonValue;
+  cancelamentos: Prisma.JsonValue;
   itens: Prisma.JsonValue;
   linhasExtras: Prisma.JsonValue;
   totalAjustado: Prisma.Decimal | null;
@@ -792,6 +897,9 @@ function documentoDaLinha(linha: {
     // mesmo numero, e um dia as duas discordariam.
     cotaHoras: linha.cotaHoras,
     emporio: (linha.emporio as unknown as LinhaDoEmporio | null) ?? null,
+    // NULO quer dizer "nao houve cancelamento cobrado": e o que diz todo
+    // documento emitido antes de 11/12/2026.
+    cancelamentos: (linha.cancelamentos as unknown as LinhaDeCancelamento[]) ?? [],
     // Os demonstrativos emitidos antes de o valor por hora virar opcional
     // nao guardam o valor de cada reserva. Eles sempre tem preco combinado,
     // entao o zero aqui nunca e somado — esta so para o tipo fechar.

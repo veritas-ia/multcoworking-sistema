@@ -322,9 +322,22 @@ export function PainelDeDemonstrativos({ hoje }: { hoje: string }) {
     }
   }
 
-  /** O total que vale: o escrito à mão, quando houver, senão o calculado. */
+  /**
+   * O total que vale: o escrito à mão, quando houver, senão o calculado.
+   *
+   * AS QUATRO PARCELAS, e as três primeiras vêm CALCULADAS do servidor:
+   * horas, cancelamentos cobrados e empório. A quarta — as linhas digitadas —
+   * é somada aqui porque a gestão está editando esses campos agora, e a
+   * prévia precisa acompanhar cada tecla.
+   *
+   * O EMPÓRIO FALTAVA AQUI até 11/12/2026: a tela mostrava um "Valor total"
+   * menor que o do PDF e o do documento salvo, que já o incluíam. Ninguém
+   * desconfiava, porque os dois números pareciam certos cada um no seu lugar.
+   */
   const totalCalculado = previa
     ? previa.valorDasHorasCentavos +
+      previa.valorDosCancelamentosCentavos +
+      (previa.emporio?.valorCentavos ?? 0) +
       linhas.reduce(
         (soma, linha) => soma + Math.round(Number(linha.valor || "0") * 100),
         0,
@@ -687,6 +700,26 @@ export function PainelDeDemonstrativos({ hoje }: { hoje: string }) {
                   }
                   valor={comoDinheiro(previa.valorDasHorasCentavos)}
                 />
+                {/*
+                  OS CANCELAMENTOS COBRADOS, um por linha, com dia e horário:
+                  a equipe (e o cliente, no PDF) precisa reconhecer QUAL
+                  reserva gerou cada cobrança. Um total agrupado seria o tipo
+                  de número sem conferência que esta tela veio acabar.
+                */}
+                {previa.cancelamentos.map((cancelamento, indice) => (
+                  <Linha
+                    key={`cancelamento-${indice}`}
+                    rotulo={`Cancelamento fora do prazo · ${cancelamento.dia.split("-").reverse().slice(0, 2).join("/")} ${cancelamento.inicio}–${cancelamento.fim} · ${cancelamento.sala} · ${cancelamento.percentual}%`}
+                    valor={comoDinheiro(cancelamento.valorCentavos)}
+                  />
+                ))}
+                {/* O EMPÓRIO, que o sistema soma dos lançamentos. */}
+                {previa.emporio ? (
+                  <Linha
+                    rotulo={`Empório · ${previa.emporio.descricao}`}
+                    valor={comoDinheiro(previa.emporio.valorCentavos)}
+                  />
+                ) : null}
                 {linhas
                   .filter((l) => l.descricao || l.valor)
                   .map((linha, indice) => (

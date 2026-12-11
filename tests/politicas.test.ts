@@ -102,7 +102,15 @@ describe("leitura", () => {
       (definicao: { chave: string }) => definicao.chave === "avisoDoValor",
     );
 
-    expect(cancelamento.variaveis).toEqual(["{{horas}}"]);
+    // TRES variaveis desde o cancelamento cobrado (11/12/2026): o prazo sem
+    // cobranca, o prazo da cobranca integral e a porcentagem do meio. O texto
+    // do site precisa acompanhar os tres numeros do painel — senao a politica
+    // na tela diria um prazo e o sistema cobraria por outro.
+    expect(cancelamento.variaveis).toEqual([
+      "{{horas}}",
+      "{{horasIntegral}}",
+      "{{percentual}}",
+    ]);
     expect(valor.variaveis).toEqual([]);
   });
 });

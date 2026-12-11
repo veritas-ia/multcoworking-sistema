@@ -206,10 +206,11 @@ describe("GET /api/publico/agenda", () => {
     expect(corpo.antecedenciaMaximaDias).toBe(60);
   });
 
-  it("entrega a regra das 12h para a tela mostrar a politica", async () => {
+  it("entrega o prazo de 24h para a tela mostrar a politica", async () => {
     const corpo = await (await getAgenda()).json();
 
-    expect(corpo.janelaCancelamentoHoras).toBe(12);
+    // 24h desde 09/12/2026: e o prazo para cancelar de graca e para remarcar.
+    expect(corpo.janelaCancelamentoHoras).toBe(24);
     expect(corpo.duracaoMinimaMinutos).toBe(60);
   });
 

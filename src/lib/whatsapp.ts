@@ -45,6 +45,15 @@ export type VariaveisMensagem = {
   extra?: string;
   /** Endereco da area "Minhas reservas". So nos lembretes (Fase 10). */
   link?: string;
+  // --- so no cancelamento cobrado (11/12/2026) ---
+  /**
+   * A chave Pix do coworking (o CNPJ), lida de Configuracoes -> Mensagens.
+   *
+   * VAZIA e um estado normal: a mensagem sai sem a chave e o cliente pede o
+   * Pix na recepcao. Diferente do convite de avaliacao, a mensagem precisa
+   * sair de todo jeito — o cliente tem de saber que foi cobrado.
+   */
+  pix?: string;
 };
 
 export type ResultadoEnvio = {
@@ -285,15 +294,38 @@ export function dispararMensagem(entrada: {
   });
 }
 
+/** Envios que ainda estao sendo PREPARADOS (uma leitura no banco antes). */
+const preparosEmAndamento = new Set<Promise<unknown>>();
+
+/**
+ * Registra um envio que ainda esta sendo preparado.
+ *
+ * POR QUE ISTO EXISTE: o aviso de cancelamento le a chave Pix no banco ANTES
+ * de montar a mensagem. Nesse intervalo, `dispararMensagem` ainda nao foi
+ * chamado, e `aguardarEnviosPendentes` veria a fila VAZIA — o desligamento do
+ * servidor cortaria a mensagem antes de ela existir, e o teste veria "nenhuma
+ * mensagem enviada" sem haver defeito nenhum. Foi exatamente assim que isto
+ * apareceu.
+ */
+export function acompanharEnvio(trabalho: Promise<unknown>): void {
+  preparosEmAndamento.add(trabalho);
+  void trabalho.finally(() => {
+    preparosEmAndamento.delete(trabalho);
+  });
+}
+
 /**
  * Espera terminarem os envios disparados sem espera.
  *
  * Serve aos testes (que precisam de resultado previsivel) e ao desligamento
  * ordenado do servidor, para nao cortar uma mensagem no meio.
+ *
+ * Espera os DOIS conjuntos, e em laco: um preparo que termina acrescenta um
+ * envio novo, entao esvaziar a primeira fila nao significa que acabou.
  */
 export async function aguardarEnviosPendentes(): Promise<void> {
-  while (enviosEmAndamento.size > 0) {
-    await Promise.allSettled([...enviosEmAndamento]);
+  while (enviosEmAndamento.size > 0 || preparosEmAndamento.size > 0) {
+    await Promise.allSettled([...preparosEmAndamento, ...enviosEmAndamento]);
   }
 }
 

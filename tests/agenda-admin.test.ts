@@ -419,7 +419,7 @@ describe("criar reserva pela recepcao", () => {
 // 3. Admin age dentro das 12h
 // =============================================================================
 
-describe("admin nao tem a trava de 12h", () => {
+describe("admin nao tem a trava do prazo", () => {
   it("cancela uma reserva que comeca em 8 horas", async () => {
     // Agora 09:00, reserva as 17:00 de hoje: faltam 8h.
     const id = await reservaNoBanco({ data: SEGUNDA, inicio: "17:00", fim: "18:00" });
@@ -436,11 +436,14 @@ describe("admin nao tem a trava de 12h", () => {
     expect(reserva.canceladoEm).not.toBeNull();
   });
 
-  it("o CLIENTE continua barrado na mesma reserva", async () => {
+  it("o CLIENTE cancela a mesma reserva, mas PAGANDO", async () => {
+    // Este teste trocou de lado em 09/12/2026. Antes ele exigia a recusa do
+    // cliente dentro das 12h; agora o cliente cancela a qualquer hora e a taxa
+    // e que muda. O que continua separando admin de cliente e o REMARCAR —
+    // ver "cancelamento-cobrado.test.ts".
     const id = await reservaNoBanco({ data: SEGUNDA, inicio: "17:00", fim: "18:00" });
     const sessao = await criarSessao(CLIENTE);
 
-    // Codigo valido, so para chegar na regra das 12h.
     await bancoDeTeste.codigoVerificacao.create({
       data: {
         telefone: CLIENTE,
@@ -458,8 +461,10 @@ describe("admin nao tem a trava de 12h", () => {
       rota(id),
     );
 
-    expect(resposta.status).toBe(422);
-    await expect(resposta.json()).resolves.toMatchObject({ codigo: "FORA_DO_PRAZO" });
+    expect(resposta.status).toBe(200);
+
+    const reserva = await bancoDeTeste.reserva.findUniqueOrThrow({ where: { id } });
+    expect(reserva.cancelamentoPercentual).toBe(100);
 
     await bancoDeTeste.codigoVerificacao.deleteMany({ where: { telefone: CLIENTE } });
   });

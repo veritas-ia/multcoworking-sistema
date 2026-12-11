@@ -263,7 +263,17 @@ async function reservasDoPeriodo(periodo: Periodo): Promise<ReservaContada[]> {
 }
 
 /** A mesma reserva, mais o valor gravado. So para o relatorio individual. */
-type ReservaDoClienteContada = ReservaContada & { valor: Prisma.Decimal };
+/**
+ * Uma reserva na consulta que TRAZ DINHEIRO (a do cliente e a da empresa).
+ *
+ * E a unica forma que carrega "valor" e a taxa de cancelamento. A lista
+ * fechada compartilhada continua sem nenhum dos tres.
+ */
+type ReservaDoClienteContada = ReservaContada & {
+  valor: Prisma.Decimal;
+  cancelamentoValor: Prisma.Decimal | null;
+  cancelamentoDispensadoEm: Date | null;
+};
 
 /**
  * As reservas de UM cliente no periodo, com o valor gravado.
@@ -299,9 +309,46 @@ async function reservasDoClienteNoPeriodo(
       empresa: { select: { nome: true } },
       sala: { select: { nome: true, cor: true } },
       valor: true,
+      // A TAXA DE CANCELAMENTO, que e dinheiro de verdade (09/12/2026). Vem
+      // junto do valor nesta consulta separada, e nunca na lista fechada
+      // compartilhada — a fronteira do dinheiro nao mudou.
+      cancelamentoValor: true,
+      cancelamentoDispensadoEm: true,
     },
     orderBy: { inicio: "asc" },
   });
+}
+
+/**
+ * O FATURAMENTO DE UM CONJUNTO DE RESERVAS, em centavos.
+ *
+ * DUAS PARCELAS, e as duas sao dinheiro que o coworking recebe:
+ *   - o valor congelado das reservas que contaram como USO;
+ *   - a TAXA das canceladas fora do prazo (regra do dono, 09/12/2026). A
+ *     cliente nao usou a sala, mas paga — e foi justamente a falta disto que
+ *     deixava a equipe sem saida: cancelar fazia a cobranca desaparecer.
+ *
+ * AS HORAS CONTINUAM DE FORA. "Hora desmarcada nao e hora usada" segue
+ * valendo, e e o que mantem as horas e o faturamento sem se contradizer na
+ * mesma tela: a cliente aparece com 0 h e com R$ 20,00.
+ *
+ * TAXA DISPENSADA NAO ENTRA: o que a equipe perdoou nao pode voltar como
+ * faturamento, senao o relatorio afirmaria receita que ninguem vai receber.
+ *
+ * NUNCA UM RECALCULO: os dois numeros saem congelados do banco.
+ */
+function faturamentoDe(reservas: ReservaDoClienteContada[]): number {
+  return reservas.reduce((soma, reserva) => {
+    if (contouComoUso(reserva)) {
+      return soma + emCentavosDoBanco(reserva.valor);
+    }
+
+    if (reserva.cancelamentoValor && !reserva.cancelamentoDispensadoEm) {
+      return soma + emCentavosDoBanco(reserva.cancelamentoValor);
+    }
+
+    return soma;
+  }, 0);
 }
 
 // -----------------------------------------------------------------------------
@@ -696,12 +743,9 @@ export async function montarDetalheDoCliente(
     profissaoDivergente: profissao.divergente,
     horas: umaCasa(usadas.reduce((soma, reserva) => soma + horasDe(reserva), 0)),
     totalDeReservas: todas.length,
-    // Soma do valor JA GRAVADO, so das que contaram como uso. Cancelada nao
-    // entra, igual as horas: reserva desmarcada nao virou dinheiro.
-    faturamentoCentavos: usadas.reduce(
-      (soma, reserva) => soma + emCentavosDoBanco(reserva.valor),
-      0,
-    ),
+    // Soma do valor JA GRAVADO das que contaram como uso, MAIS a taxa das
+    // canceladas fora do prazo. Ver "faturamentoDe".
+    faturamentoCentavos: faturamentoDe(todas),
     porSala: contarPorSala(todas),
     porStatus: contarPorStatus(todas),
     reservas: todas.map((reserva) => ({
@@ -873,6 +917,9 @@ async function reservasDaEmpresaNoPeriodo(
       empresa: { select: { nome: true } },
       sala: { select: { nome: true, cor: true } },
       valor: true,
+      // Igual a consulta do cliente: a taxa de cancelamento e dinheiro.
+      cancelamentoValor: true,
+      cancelamentoDispensadoEm: true,
     },
     orderBy: { inicio: "asc" },
   });
@@ -924,10 +971,9 @@ export async function montarDetalheDaEmpresa(
     nome: empresa.nome,
     horas: umaCasa(usadas.reduce((soma, reserva) => soma + horasDe(reserva), 0)),
     totalDeReservas: todas.length,
-    faturamentoCentavos: usadas.reduce(
-      (soma, reserva) => soma + emCentavosDoBanco(reserva.valor),
-      0,
-    ),
+    // Valor das reservas usadas MAIS a taxa das canceladas fora do prazo, pela
+    // mesma funcao do relatorio individual. Ver "faturamentoDe".
+    faturamentoCentavos: faturamentoDe(todas),
     porSala: contarPorSala(todas),
     porStatus: contarPorStatus(todas),
     pessoas: [...porPessoa.entries()]

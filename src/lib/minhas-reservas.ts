@@ -3,7 +3,11 @@
  *
  * Regras do CLAUDE.md aplicadas aqui, sempre no servidor:
  *  - o cliente so enxerga e so mexe nas reservas do telefone que ele provou;
- *  - cancelar e reagendar exigem mais de 12h de antecedencia (configuravel);
+ *  - CANCELAR E SEMPRE PERMITIDO (regra de 09/12/2026), mas dentro da janela
+ *    ele e COBRADO: 50% faltando 24h ou menos, 100% faltando 12h ou menos;
+ *  - REMARCAR sozinho continua exigindo estar fora dessa janela. Se remarcar
+ *    fosse liberado dentro dela, a taxa nao valeria nada: bastaria empurrar a
+ *    reserva para a semana seguinte e cancelar depois com folga, pagando zero;
  *  - reagendar mantem a MESMA reserva (mesmo id), muda o horario, marca
  *    REAGENDADA, guarda o historico e zera os lembretes;
  *  - cancelar libera o horario na hora (quem faz isso e o gatilho do banco).
@@ -13,7 +17,21 @@
  */
 import { Prisma } from "@/generated/prisma/client";
 import { StatusReserva } from "@/generated/prisma/enums";
-import { calcularValor, carregarParametros, validarReserva } from "@/lib/disponibilidade";
+import {
+  cobrancaNaResposta,
+  contarCancelamento,
+  emCentavosDeReais,
+  linhaDaCobranca,
+  marcaDoCancelamento,
+  type ContaDoCancelamento,
+  type RegrasDeCancelamento,
+} from "@/lib/cancelamento-cobrado";
+import {
+  calcularValor,
+  carregarParametros,
+  regrasDoCancelamento,
+  validarReserva,
+} from "@/lib/disponibilidade";
 import { historicoCom } from "@/lib/historico-reserva";
 import { prisma } from "@/lib/prisma";
 import { ehConflitoDeHorario } from "@/lib/reservas";
@@ -45,13 +63,36 @@ export type ReservaNaLista = {
   fim: Date;
   valor: string;
   status: StatusReserva;
-  /** Da para cancelar/reagendar agora? Ja considera prazo e status. */
-  podeAlterar: boolean;
+  /** Da para REMARCAR sozinho agora? Ja considera prazo e status. */
+  podeRemarcar: boolean;
+  /** Da para cancelar agora? Hoje: qualquer reserva ativa. */
+  podeCancelar: boolean;
+  /**
+   * Quanto custa cancelar NESTE instante. Nulo = de graca.
+   *
+   * Vem calculado do servidor de proposito: refazer a conta no navegador poria
+   * a regra em dois lugares, e um dia os dois numeros discordariam na mesma
+   * tela — o cliente veria um valor antes de confirmar e outro na mensagem.
+   */
+  cobrancaSeCancelarAgora: { percentual: number; valor: string } | null;
 };
 
-/** Horas de antecedencia que o cliente precisa ter para mexer sozinho. */
+/** Horas de antecedencia que o cliente precisa ter para REMARCAR sozinho. */
 export async function janelaDeAlteracaoHoras(): Promise<number> {
   return (await carregarParametros()).janelaCancelamentoHoras;
+}
+
+function contaPara(
+  reserva: { inicio: Date; valor: Prisma.Decimal },
+  regras: RegrasDeCancelamento,
+  pedidoEm: Date,
+): ContaDoCancelamento {
+  return contarCancelamento({
+    inicio: reserva.inicio,
+    pedidoEm,
+    valorCentavos: emCentavosDeReais(reserva.valor.toFixed(2)),
+    regras,
+  });
 }
 
 /**
@@ -68,6 +109,42 @@ export function dentroDoPrazo(
   return inicio.getTime() - agora.getTime() > janelaHoras * 60 * 60 * 1_000;
 }
 
+type ReservaComSala = {
+  id: string;
+  salaId: string;
+  sala: { nome: string };
+  inicio: Date;
+  fim: Date;
+  valor: Prisma.Decimal;
+  status: StatusReserva;
+};
+
+/** Uma reserva como o site mostra, com o preco de cancelar ja calculado. */
+function itemDaLista(
+  reserva: ReservaComSala,
+  regras: RegrasDeCancelamento,
+  agora: Date,
+): ReservaNaLista {
+  const ativa = ATIVOS.includes(reserva.status);
+  const conta = contaPara(reserva, regras, agora);
+  const cobra = ativa && conta.faixa !== "LIVRE";
+
+  return {
+    id: reserva.id,
+    salaId: reserva.salaId,
+    sala: reserva.sala.nome,
+    inicio: reserva.inicio,
+    fim: reserva.fim,
+    valor: reserva.valor.toFixed(2),
+    status: reserva.status,
+    podeRemarcar: ativa && dentroDoPrazo(reserva.inicio, regras.horasParaCancelarDeGraca, agora),
+    podeCancelar: ativa,
+    cobrancaSeCancelarAgora: cobra
+      ? { percentual: conta.percentual, valor: (conta.valorCentavos / 100).toFixed(2) }
+      : null,
+  };
+}
+
 /**
  * As reservas do telefone: futuras ativas primeiro (da mais proxima para a
  * mais distante), depois o historico (mais recente primeiro).
@@ -79,9 +156,12 @@ export async function listarDoTelefone(telefone: string): Promise<{
   futuras: ReservaNaLista[];
   historico: ReservaNaLista[];
   janelaHoras: number;
+  /** Os tres numeros do cancelamento, para o texto da politica na tela. */
+  regras: RegrasDeCancelamento;
 }> {
   const agora = new Date();
-  const janelaHoras = await janelaDeAlteracaoHoras();
+  const regras = await regrasDoCancelamento();
+  const janelaHoras = regras.horasParaCancelarDeGraca;
 
   const reservas = await prisma.reserva.findMany({
     where: { telefone },
@@ -94,20 +174,9 @@ export async function listarDoTelefone(telefone: string): Promise<{
 
   for (const reserva of reservas) {
     const ativa = ATIVOS.includes(reserva.status);
-    const noFuturo = reserva.inicio > agora;
+    const item = itemDaLista(reserva, regras, agora);
 
-    const item: ReservaNaLista = {
-      id: reserva.id,
-      salaId: reserva.salaId,
-      sala: reserva.sala.nome,
-      inicio: reserva.inicio,
-      fim: reserva.fim,
-      valor: reserva.valor.toFixed(2),
-      status: reserva.status,
-      podeAlterar: ativa && dentroDoPrazo(reserva.inicio, janelaHoras, agora),
-    };
-
-    if (ativa && noFuturo) {
+    if (ativa && reserva.inicio > agora) {
       futuras.push(item);
     } else {
       historico.push(item);
@@ -117,7 +186,7 @@ export async function listarDoTelefone(telefone: string): Promise<{
   // Historico ao contrario: o que terminou por ultimo aparece primeiro.
   historico.reverse();
 
-  return { futuras, historico, janelaHoras };
+  return { futuras, historico, janelaHoras, regras };
 }
 
 type ReservaDoCliente = Prisma.ReservaGetPayload<{
@@ -152,11 +221,11 @@ const NAO_ENCONTRADA: Falha = {
   motivo: "Reserva não encontrada.",
 };
 
-/** Confere dono, status e prazo — a checagem comum das duas acoes. */
-async function reservaAlteravel(
+/** Confere dono e status — a checagem comum das duas acoes. */
+async function reservaAtivaDoDono(
   reservaId: string,
   telefone: string,
-): Promise<ResultadoAcao<{ reserva: ReservaDoCliente; janelaHoras: number }>> {
+): Promise<ResultadoAcao<ReservaDoCliente>> {
   const reserva = await buscarDoDono(reservaId, telefone);
 
   if (!reserva) {
@@ -176,6 +245,28 @@ async function reservaAlteravel(
     };
   }
 
+  return { ok: true, dados: reserva };
+}
+
+/**
+ * Confere dono, status E PRAZO — a checagem do REMARCAR, so dele.
+ *
+ * Cancelar NAO passa mais por aqui (regra de 09/12/2026): o cliente cancela a
+ * qualquer hora, pagando. Remarcar continua preso ao prazo, e e o que impede a
+ * fuga da taxa: sem isso, bastaria empurrar a reserva para longe e cancelar
+ * depois com folga.
+ */
+async function reservaRemarcavel(
+  reservaId: string,
+  telefone: string,
+): Promise<ResultadoAcao<{ reserva: ReservaDoCliente; janelaHoras: number }>> {
+  const ativa = await reservaAtivaDoDono(reservaId, telefone);
+
+  if (!ativa.ok) {
+    return ativa;
+  }
+
+  const reserva = ativa.dados;
   const janelaHoras = await janelaDeAlteracaoHoras();
 
   if (!dentroDoPrazo(reserva.inicio, janelaHoras, new Date())) {
@@ -183,7 +274,7 @@ async function reservaAlteravel(
       ok: false,
       falha: {
         codigo: "FORA_DO_PRAZO",
-        motivo: `Faltam menos de ${janelaHoras} horas para o início. Fale com a recepção pelo WhatsApp.`,
+        motivo: `Faltam menos de ${janelaHoras} horas para o início, então não dá mais para remarcar sozinho. Você pode cancelar aqui mesmo, ou falar com a recepção pelo WhatsApp.`,
       },
     };
   }
@@ -201,32 +292,45 @@ export type ReservaCancelada = {
   inicio: Date;
   fim: Date;
   nomeCliente: string;
+  /** A taxa cobrada por este cancelamento. Nulo = foi de graca. */
+  cobranca: { percentual: number; valor: string } | null;
 };
 
 /**
- * Cancela a reserva. O valor NAO e recalculado: cancelamento nao mexe em preco.
+ * Cancela a reserva. SEM PRAZO desde 09/12/2026 — o cliente cancela a qualquer
+ * hora, inclusive na hora da reserva. O que muda e o que ele paga.
+ *
+ * O valor da RESERVA nao e recalculado: cancelamento nao mexe em preco. A taxa
+ * sai do valor JA CONGELADO nela, e congela tambem.
  *
  * O horario e liberado na mesma transacao pelo gatilho do PostgreSQL, que
- * apaga a linha de ocupacao assim que o status deixa de ser ativo.
+ * apaga a linha de ocupacao assim que o status deixa de ser ativo. Isso vale
+ * para o cancelamento cobrado tambem: a taxa nao segura o horario, e o dono
+ * confirmou que outro cliente pegar aquela hora "nao esta tendo problema".
  */
 export async function cancelarReserva(entrada: {
   reservaId: string;
   telefone: string;
 }): Promise<ResultadoAcao<ReservaCancelada>> {
-  const conferencia = await reservaAlteravel(entrada.reservaId, entrada.telefone);
+  const conferencia = await reservaAtivaDoDono(entrada.reservaId, entrada.telefone);
 
   if (!conferencia.ok) {
     return conferencia;
   }
 
-  const { reserva } = conferencia.dados;
+  const reserva = conferencia.dados;
   const agora = new Date();
+
+  // QUEM CANCELA AQUI E O PROPRIO CLIENTE: o pedido E agora. A hora informada
+  // a mao existe so na recepcao (ver `cancelarComoAdmin`).
+  const conta = contaPara(reserva, await regrasDoCancelamento(), agora);
 
   await prisma.reserva.update({
     where: { id: reserva.id },
     data: {
       status: StatusReserva.CANCELADA,
       canceladoEm: agora,
+      ...marcaDoCancelamento(agora, conta),
       historicoAlteracoes: historicoCom(reserva.historicoAlteracoes, {
         em: agora.toISOString(),
         acao: "CANCELADA",
@@ -237,6 +341,7 @@ export async function cancelarReserva(entrada: {
           fim: reserva.fim.toISOString(),
           valor: reserva.valor.toFixed(2),
         },
+        ...linhaDaCobranca(conta, agora),
       }),
     },
   });
@@ -249,6 +354,7 @@ export async function cancelarReserva(entrada: {
       inicio: reserva.inicio,
       fim: reserva.fim,
       nomeCliente: reserva.nomeCliente,
+      cobranca: cobrancaNaResposta(conta),
     },
   };
 }
@@ -284,7 +390,7 @@ export async function reagendarReserva(entrada: {
   inicio: Date;
   fim: Date;
 }): Promise<ResultadoAcao<ReservaReagendada>> {
-  const conferencia = await reservaAlteravel(entrada.reservaId, entrada.telefone);
+  const conferencia = await reservaRemarcavel(entrada.reservaId, entrada.telefone);
 
   if (!conferencia.ok) {
     return conferencia;

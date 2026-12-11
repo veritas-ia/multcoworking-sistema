@@ -30,7 +30,11 @@ const SENHA = "senha-boa-12345";
 /** Os valores do seed, restaurados ao fim de cada teste. */
 const ORIGINAIS = {
   duracaoMinimaMinutos: 60,
-  janelaCancelamentoHoras: 12,
+  // Foi de 12 para 24 em 09/12/2026: a janela agora e a do cancelamento DE
+  // GRACA, e e tambem o prazo do remarcar. Ver "cancelamento-cobrado.test.ts".
+  janelaCancelamentoHoras: 24,
+  cancelamentoCobrancaIntegralHoras: 12,
+  cancelamentoCobrancaParcialPercentual: 50,
   antecedenciaMinimaMinutos: 60,
   antecedenciaMaximaDias: 60,
   // Desligado desde 16/10/2026, por decisao do dono. Zero = sem limite.
@@ -111,7 +115,7 @@ describe("leitura", () => {
     const corpo = await resposta.json();
 
     expect(resposta.status).toBe(200);
-    expect(corpo.parametros).toHaveLength(7);
+    expect(corpo.parametros).toHaveLength(9);
 
     const duracao = corpo.parametros.find(
       (parametro: { chave: string }) => parametro.chave === "duracaoMinimaMinutos",
@@ -143,13 +147,12 @@ describe("gravacao", () => {
       pedidoPatch(
         "/api/admin/parametros",
         {
+          ...ORIGINAIS,
           duracaoMinimaMinutos: 90,
-          janelaCancelamentoHoras: 24,
+          janelaCancelamentoHoras: 36,
           antecedenciaMinimaMinutos: 120,
           antecedenciaMaximaDias: 45,
           maximoReservasAtivas: 5,
-          mensagensHoraInicial: 8,
-          mensagensHoraFinal: 21,
         },
         { cookie },
       ),
@@ -157,7 +160,7 @@ describe("gravacao", () => {
 
     expect(resposta.status).toBe(200);
     expect(await valorNoBanco("duracaoMinimaMinutos")).toBe(90);
-    expect(await valorNoBanco("janelaCancelamentoHoras")).toBe(24);
+    expect(await valorNoBanco("janelaCancelamentoHoras")).toBe(36);
     expect(await valorNoBanco("antecedenciaMinimaMinutos")).toBe(120);
     expect(await valorNoBanco("antecedenciaMaximaDias")).toBe(45);
   });
@@ -231,13 +234,12 @@ describe("gravacao", () => {
       pedidoPatch(
         "/api/admin/parametros",
         {
+          ...ORIGINAIS,
           duracaoMinimaMinutos: 45, // este e invalido
           janelaCancelamentoHoras: 48,
           antecedenciaMinimaMinutos: 30,
           antecedenciaMaximaDias: 90,
           maximoReservasAtivas: 5,
-          mensagensHoraInicial: 8,
-          mensagensHoraFinal: 21,
         },
         { cookie },
       ),
@@ -246,7 +248,7 @@ describe("gravacao", () => {
     expect(resposta.status).toBe(422);
 
     // Os outros tres continuam como estavam: nao existe "metade salva".
-    expect(await valorNoBanco("janelaCancelamentoHoras")).toBe(12);
+    expect(await valorNoBanco("janelaCancelamentoHoras")).toBe(24);
     expect(await valorNoBanco("antecedenciaMinimaMinutos")).toBe(60);
     expect(await valorNoBanco("antecedenciaMaximaDias")).toBe(60);
   });

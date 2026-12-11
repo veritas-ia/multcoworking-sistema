@@ -17,6 +17,7 @@ import { Botao } from "@/components/ui/botao";
 
 import { buscarMinhasReservas, cancelar, reagendar, type ListaDeReservas, type ReservaDoCliente } from "./api";
 import { CartaoDeReserva } from "./cartao-de-reserva";
+import { CobrancaDoCancelamento } from "./cobranca-do-cancelamento";
 import { PedirCodigo } from "./pedir-codigo";
 import { Reagendamento } from "./reagendamento";
 
@@ -191,6 +192,7 @@ export function AreaDoCliente() {
         <PedirCodigo
           titulo="Cancelar esta reserva"
           descricao={`${modo.reserva.sala}, ${dataPorExtenso(modo.reserva.data)}, ${modo.reserva.inicio} às ${modo.reserva.fim}.`}
+          aviso={<CobrancaDoCancelamento reserva={modo.reserva} />}
           rotuloDoBotao="Confirmar cancelamento"
           telefoneMascarado={telefoneMascarado}
           enviando={enviando}

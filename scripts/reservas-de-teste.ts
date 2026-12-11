@@ -1,7 +1,7 @@
 /**
  * Cria duas reservas de teste para experimentar a area "Minhas reservas":
- * uma LONGE (mais de 12h — da para cancelar e remarcar) e uma PERTO
- * (menos de 12h — os botoes ficam travados).
+ * uma LONGE (mais de 24h — da para remarcar, e cancelar sai de graca) e uma
+ * PERTO (dentro da janela — sem remarcar, e o cancelamento e cobrado).
  *
  * Uso:
  *   npm run reservas-de-teste -- "(11) 91234-5678"
@@ -113,7 +113,7 @@ async function main(): Promise<void> {
       expedienteLonge.fechamento,
     );
     if (inicio) {
-      criadas.push(await criar(sala.id, telefone, inicio, "LONGE (mais de 12h)"));
+      criadas.push(await criar(sala.id, telefone, inicio, "LONGE (mais de 24h)"));
     }
   }
 
@@ -123,7 +123,7 @@ async function main(): Promise<void> {
 
   if (!expedienteHoje) {
     criadas.push(
-      "  (a de MENOS de 12h nao foi criada: o coworking nao abre hoje — rode em um dia util)",
+      "  (a de DENTRO da janela nao foi criada: o coworking nao abre hoje — rode em um dia util)",
     );
   } else {
     const cedoDemais = arredondarParaGrade(new Date(agora.getTime() + 2 * 60 * 60_000));
@@ -141,8 +141,8 @@ async function main(): Promise<void> {
 
     criadas.push(
       inicio
-        ? await criar(sala.id, telefone, inicio, "PERTO (menos de 12h)")
-        : "  (a de MENOS de 12h nao coube hoje: ja e tarde demais — rode mais cedo)",
+        ? await criar(sala.id, telefone, inicio, "PERTO (dentro da janela)")
+        : "  (a de DENTRO da janela nao coube hoje: ja e tarde demais — rode mais cedo)",
     );
   }
 

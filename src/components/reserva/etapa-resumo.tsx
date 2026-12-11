@@ -22,7 +22,6 @@ type Props = {
   fim: string;
   nome: string;
   telefoneMascarado: string | null;
-  janelaCancelamentoHoras: number;
   /** A partir de que hora vale o preco noturno. */
   horaInicioNoturno: string;
   /** Quantas pessoas, quando a sala cobra diferente por grupo. */
@@ -43,7 +42,6 @@ export function EtapaResumo({
   fim,
   nome,
   telefoneMascarado,
-  janelaCancelamentoHoras,
   horaInicioNoturno,
   pessoas,
   categoria,
@@ -126,9 +124,14 @@ export function EtapaResumo({
           }}
           className="mt-0.5 size-6 shrink-0 accent-[var(--brand-yellow)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black"
         />
+        {/*
+          A ETIQUETA NAO REPETE A REGRA. Ela ficava escrita aqui e tambem no
+          texto editavel logo acima — duas versoes da mesma coisa, e a daqui
+          envelheceu calada quando a regra mudou em 09/12/2026: dizia que
+          cancelar tinha prazo, quando cancelar passou a ter PRECO.
+        */}
         <label htmlFor={idAceite} className="text-sm leading-relaxed text-text-primary">
-          Li e aceito a política de cancelamento: posso cancelar ou remarcar
-          sozinho até {janelaCancelamentoHoras} horas antes do início.
+          Li e aceito a política de cancelamento acima.
         </label>
       </div>
 

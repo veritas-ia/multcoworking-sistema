@@ -9,6 +9,7 @@ import { Campo } from "@/components/ui/campo";
 
 import {
   buscarTemplates,
+  salvarChavePix,
   salvarLinkDeAvaliacao,
   salvarTemplate,
   type TemplateNaTela,
@@ -23,6 +24,7 @@ export function AbaDeMensagens() {
   const [templates, setTemplates] = useState<TemplateNaTela[] | null>(null);
   const [maximo, setMaximo] = useState(1_000);
   const [linkAvaliacao, setLinkAvaliacao] = useState("");
+  const [chavePix, setChavePix] = useState("");
   const [erroAoCarregar, setErroAoCarregar] = useState<string | null>(null);
 
   const carregar = useCallback(async (sinal?: AbortSignal) => {
@@ -33,6 +35,7 @@ export function AbaDeMensagens() {
       setTemplates(resposta.templates);
       setMaximo(resposta.maximoDeCaracteres);
       setLinkAvaliacao(resposta.linkAvaliacao);
+      setChavePix(resposta.chavePix);
     } catch (erro) {
       if (sinal?.aborted) {
         return;
@@ -67,6 +70,8 @@ export function AbaDeMensagens() {
       </p>
 
       <LinkDeAvaliacao inicial={linkAvaliacao} aoSalvar={setLinkAvaliacao} />
+
+      <ChavePix inicial={chavePix} aoSalvar={setChavePix} />
 
       {templates.map((template) => (
         <CartaoDaMensagem
@@ -180,7 +185,9 @@ const EXEMPLO: Record<string, string> = {
   dias: "terça e quarta",
   periodo: "15/09 a 30/11",
   quantidade: "17",
+  extra: "30 minutos",
   link: "https://coworking.exemplo/minhas-reservas",
+  pix: "12.345.678/0001-90",
 };
 
 function previaLocal(texto: string, previaDoServidor: string, alterado: boolean): string {
@@ -192,36 +199,61 @@ function previaLocal(texto: string, previaDoServidor: string, alterado: boolean)
 }
 
 /**
- * O link do Google Meu Negócio, usado pela mensagem de avaliação.
+ * UM VALOR SOLTO que a mensagem usa — o link do Google e a chave Pix.
  *
- * Fica nesta aba, junto das mensagens, porque é aqui que quem for editar o
- * texto do convite vai procurar por ele.
+ * Os dois moram nesta aba, e nao nos parametros, porque e aqui que quem edita
+ * o texto que usa cada um vai procurar por ele. E os dois sao a MESMA tela:
+ * um campo de uma linha, com botao de salvar e um aviso do que acontece
+ * quando ele fica em branco.
+ *
+ * Escritos duas vezes, eles divergiriam no detalhe — um limparia o campo ao
+ * salvar vazio e o outro nao, e a equipe nao entenderia por que a mesma acao
+ * se comporta diferente em duas secoes vizinhas.
  */
-function LinkDeAvaliacao({
+function ValorDaMensagem({
+  titulo,
+  descricao,
+  etiqueta,
+  placeholder,
+  tipo,
+  dicaVazio,
+  dicaCheio,
+  avisoVazio,
+  avisoCheio,
+  rotulo,
   inicial,
+  salvar,
   aoSalvar,
 }: {
+  titulo: string;
+  descricao: string;
+  etiqueta: string;
+  placeholder: string;
+  tipo?: "url";
+  /** O que acontece se ficar em branco — a pessoa precisa saber ANTES. */
+  dicaVazio: string;
+  dicaCheio: string;
+  avisoVazio: string;
+  avisoCheio: string;
+  rotulo: string;
   inicial: string;
-  aoSalvar: (link: string) => void;
+  /** Grava e devolve o valor como o servidor o guardou (ja sem espacos). */
+  salvar: (valor: string) => Promise<string>;
+  aoSalvar: (valor: string) => void;
 }) {
-  const [link, setLink] = useState(inicial);
+  const [valor, setValor] = useState(inicial);
   const [situacao, setSituacao] = useState<Situacao>({ tipo: "parado" });
 
-  const alterado = link.trim() !== inicial.trim();
-
-  async function salvar() {
+  async function gravar() {
     setSituacao({ tipo: "salvando" });
 
     try {
-      const { linkAvaliacao } = await salvarLinkDeAvaliacao(link);
-      aoSalvar(linkAvaliacao);
-      setLink(linkAvaliacao);
+      const guardado = await salvar(valor);
+      aoSalvar(guardado);
+      setValor(guardado);
       setSituacao({
         tipo: "salvo",
-        mensagem:
-          linkAvaliacao === ""
-            ? "Link apagado. O convite para avaliar deixa de ser enviado."
-            : "Link salvo. O convite passa a ser enviado 1 hora depois de cada reserva.",
+        mensagem: guardado === "" ? avisoVazio : avisoCheio,
       });
     } catch (erro) {
       setSituacao({ tipo: "erro", mensagem: mensagemDe(erro, "Não foi possível salvar.") });
@@ -229,39 +261,90 @@ function LinkDeAvaliacao({
   }
 
   return (
-    <Secao
-      titulo="Link de avaliação do Google"
-      descricao="É o endereço que o cliente abre para avaliar o coworking. A mensagem de avaliação usa ele na variável {{link}}."
-    >
+    <Secao titulo={titulo} descricao={descricao}>
       <div className="flex flex-col gap-4">
         <Campo
-          etiqueta="Endereço"
-          type="url"
-          inputMode="url"
-          placeholder="https://g.page/r/..."
-          value={link}
+          etiqueta={etiqueta}
+          type={tipo}
+          inputMode={tipo === "url" ? "url" : undefined}
+          placeholder={placeholder}
+          value={valor}
           onChange={(evento) => {
             setSituacao({ tipo: "parado" });
-            setLink(evento.target.value);
+            setValor(evento.target.value);
           }}
-          dica={
-            inicial === ""
-              ? "Enquanto estiver em branco, a mensagem de avaliação NÃO é enviada — pedir avaliação sem dizer onde só gasta a paciência do cliente."
-              : "Para desligar o convite de avaliação, apague o endereço e salve."
-          }
+          dica={inicial === "" ? dicaVazio : dicaCheio}
         />
 
         <BarraDeSalvar
           situacao={situacao}
-          alterado={alterado}
-          aoSalvar={() => void salvar()}
+          alterado={valor.trim() !== inicial.trim()}
+          aoSalvar={() => void gravar()}
           aoDescartar={() => {
-            setLink(inicial);
+            setValor(inicial);
             setSituacao({ tipo: "parado" });
           }}
-          rotulo="Salvar link"
+          rotulo={rotulo}
         />
       </div>
     </Secao>
+  );
+}
+
+function LinkDeAvaliacao({
+  inicial,
+  aoSalvar,
+}: {
+  inicial: string;
+  aoSalvar: (link: string) => void;
+}) {
+  return (
+    <ValorDaMensagem
+      titulo="Link de avaliação do Google"
+      descricao="É o endereço que o cliente abre para avaliar o coworking. A mensagem de avaliação usa ele na variável {{link}}."
+      etiqueta="Endereço"
+      tipo="url"
+      placeholder="https://g.page/r/..."
+      dicaVazio="Enquanto estiver em branco, a mensagem de avaliação NÃO é enviada — pedir avaliação sem dizer onde só gasta a paciência do cliente."
+      dicaCheio="Para desligar o convite de avaliação, apague o endereço e salve."
+      avisoVazio="Link apagado. O convite para avaliar deixa de ser enviado."
+      avisoCheio="Link salvo. O convite passa a ser enviado 1 hora depois de cada reserva."
+      rotulo="Salvar link"
+      inicial={inicial}
+      salvar={async (link) => (await salvarLinkDeAvaliacao(link)).linkAvaliacao}
+      aoSalvar={aoSalvar}
+    />
+  );
+}
+
+/**
+ * A chave Pix do coworking, usada pela mensagem de cancelamento cobrado.
+ *
+ * Em branco, a mensagem CONTINUA SENDO ENVIADA, só sem a chave — ao contrário
+ * do convite de avaliação, que simplesmente não sai. O cliente tem de saber
+ * que foi cobrado, mesmo que precise pedir o Pix na recepção.
+ */
+function ChavePix({
+  inicial,
+  aoSalvar,
+}: {
+  inicial: string;
+  aoSalvar: (chave: string) => void;
+}) {
+  return (
+    <ValorDaMensagem
+      titulo="Chave Pix para cancelamento cobrado"
+      descricao="É a chave que o cliente usa para pagar a taxa de cancelamento. A mensagem de cancelamento cobrado usa ela na variável {{pix}}."
+      etiqueta="Chave Pix (o CNPJ do coworking)"
+      placeholder="12.345.678/0001-90"
+      dicaVazio="Em branco, a mensagem de cobrança é enviada mesmo assim, só sem a chave — e o cliente precisa pedir o Pix na recepção."
+      dicaCheio="Vale qualquer tipo de chave (CNPJ, CPF, telefone, e-mail). O cliente copia da mensagem."
+      avisoVazio="Chave apagada. A mensagem de cancelamento cobrado sai sem o Pix."
+      avisoCheio="Chave salva. Ela vai na mensagem de cancelamento cobrado."
+      rotulo="Salvar chave"
+      inicial={inicial}
+      salvar={async (chave) => (await salvarChavePix(chave)).chavePix}
+      aoSalvar={aoSalvar}
+    />
   );
 }

@@ -5,6 +5,8 @@ import { z } from "zod";
 import { editarCadastro, excluirReserva, reservaCompleta } from "@/lib/agenda-admin";
 import { lerCorpo, respostaErro } from "@/lib/api";
 import { conferirCaixaDaReserva } from "@/lib/caixa-da-reserva";
+import { cancelamentoNaTela, emCentavosDeReais } from "@/lib/cancelamento-cobrado";
+import { regrasDoCancelamento } from "@/lib/disponibilidade";
 import { lerHistorico } from "@/lib/historico-reserva";
 import { prisma } from "@/lib/prisma";
 import { normalizarTelefone } from "@/lib/telefone";
@@ -41,6 +43,7 @@ export async function GET(
    */
   const recebimento = await recebimentoDaReserva(reserva.id);
   const historico = lerHistorico(reserva.historicoAlteracoes);
+  const previaDoCancelamento = await previaPara(reserva);
 
   return NextResponse.json({
     id: reserva.id,
@@ -57,6 +60,29 @@ export async function GET(
     origem: reserva.origem,
     criadoEm: reserva.criadoEm.toISOString(),
     canceladoEm: reserva.canceladoEm?.toISOString() ?? null,
+    /**
+     * A COBRANCA DO CANCELAMENTO, quando ha uma (09/12/2026).
+     *
+     * Vem MONTADA do servidor, com a frase pronta ("cancelada faltando 11 h ·
+     * cobrar R$ 20,00"), pela mesma razao do "jaTerminou" e da conferencia do
+     * caixa: a antecedencia depende do relogio de Sao Paulo e o valor e
+     * dinheiro. As duas contas, refeitas no navegador, viveriam em dois
+     * lugares — e divergiriam na primeira mudanca de regra.
+     */
+    cancelamento: cancelamentoNaTela(reserva),
+    /**
+     * QUANTO CUSTARIA CANCELAR, para a tela mostrar antes de confirmar.
+     *
+     * NULO quando a reserva nao esta ativa — nao ha o que cancelar.
+     *
+     * Vao os TRES ingredientes da conta (o instante do inicio, o valor
+     * congelado e os tres numeros do painel), e nao um resultado: a recepcao
+     * escolhe a hora em que o cliente PEDIU, e a tela precisa refazer a conta
+     * a cada mudanca sem ir e voltar ao servidor. A conta e a MESMA funcao
+     * (`contarCancelamento`), nao uma segunda versao dela — e quem grava
+     * continua sendo o servidor, que a refaz com o relogio dele.
+     */
+    previaDoCancelamento,
     recorrenciaId: reserva.recorrenciaId,
     /**
      * Se o horario de termino ja passou.
@@ -93,6 +119,15 @@ export async function GET(
       valorDaReserva: reserva.valor.toFixed(2),
       valorRecebido: recebimento?.valor ?? null,
       status: reserva.status,
+      /*
+       * A TAXA, quando ha uma a receber. Dispensada, vira nulo: a conferencia
+       * volta a tratar o dinheiro recebido como sobra, que e a verdade depois
+       * de a equipe perdoar a cobranca.
+       */
+      taxaDeCancelamento:
+        reserva.cancelamentoValor && !reserva.cancelamentoDispensadoEm
+          ? reserva.cancelamentoValor.toFixed(2)
+          : null,
       historico,
     }),
     historico,
@@ -237,4 +272,28 @@ async function recebimentoDaReserva(reservaId: string): Promise<{
         formaPagamento: linha.formaPagamento?.nome ?? null,
       }
     : null;
+}
+
+/**
+ * Os ingredientes da conta do cancelamento. Nulo quando a reserva nao esta
+ * ativa: ja cancelada ou concluida, nao ha cancelamento a simular.
+ */
+async function previaPara(reserva: {
+  status: string;
+  inicio: Date;
+  valor: { toFixed(casas: number): string };
+}): Promise<{
+  inicioEm: string;
+  valorCentavos: number;
+  regras: Awaited<ReturnType<typeof regrasDoCancelamento>>;
+} | null> {
+  if (reserva.status !== "CONFIRMADA" && reserva.status !== "REAGENDADA") {
+    return null;
+  }
+
+  return {
+    inicioEm: reserva.inicio.toISOString(),
+    valorCentavos: emCentavosDeReais(reserva.valor.toFixed(2)),
+    regras: await regrasDoCancelamento(),
+  };
 }

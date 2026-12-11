@@ -1,0 +1,13 @@
+-- OS CANCELAMENTOS COBRADOS, congelados no demonstrativo.
+--
+-- Mesma regra da tabela de horas e do emporio: o documento guarda o que foi
+-- enviado. Recalculado na leitura, uma dispensa feita depois mudaria uma
+-- cobranca que o cliente ja recebeu.
+--
+-- ACEITA NULO DE PROPOSITO, e nao tem padrao: NULO quer dizer "nao houve
+-- cancelamento cobrado neste periodo", que e exatamente o que todos os
+-- demonstrativos ja emitidos devem continuar dizendo. Um padrao '[]' diria a
+-- mesma coisa com mais ruido, e um padrao qualquer outro mentiria.
+--
+-- NENHUMA LINHA EXISTENTE E TOCADA: a coluna nasce vazia.
+ALTER TABLE "demonstrativos" ADD COLUMN "cancelamentos" JSONB;

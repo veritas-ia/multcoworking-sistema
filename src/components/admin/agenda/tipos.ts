@@ -8,8 +8,17 @@
  * navegador.
  */
 import type { ConferenciaDoCaixa } from "@/lib/caixa-da-reserva";
+/*
+ * O mesmo motivo do tipo acima: a cobranca do cancelamento e conta de
+ * dinheiro, montada no servidor (inclusive a frase que a agenda mostra). Uma
+ * copia aqui envelheceria calada.
+ */
+import type {
+  CancelamentoNaTela,
+  RegrasDeCancelamento,
+} from "@/lib/cancelamento-cobrado";
 
-export type { ConferenciaDoCaixa };
+export type { CancelamentoNaTela, ConferenciaDoCaixa, RegrasDeCancelamento };
 
 export type ItemDaAgenda = {
   tipo: "RESERVA" | "BLOQUEIO";
@@ -32,18 +41,41 @@ export type ItemDaAgenda = {
   valor?: string;
   /** Preenchido quando a reserva faz parte de uma serie recorrente. */
   recorrenciaId?: string | null;
+  /**
+   * A cobranca do cancelamento. NULO tambem quando o cancelamento foi de
+   * graca — e e por isso que ele basta para a tela decidir o que mostrar:
+   * cobrado fica em vermelho, de graca sai da vista.
+   */
+  cancelamento?: CancelamentoNaTela | null;
   /** So em BLOQUEIO. */
   motivo?: string | null;
 };
 
 export type EntradaDeHistorico = {
   em: string;
-  acao: "CRIADA" | "REAGENDADA" | "CANCELADA" | "EDITADA";
+  acao:
+    | "CRIADA"
+    | "REAGENDADA"
+    | "CANCELADA"
+    | "EDITADA"
+    | "ESTENDIDA"
+    | "STATUS"
+    | "COMPLEMENTO"
+    | "COBRANCA_DISPENSADA";
   por: "CLIENTE" | "ADMIN";
   quemNome?: string;
   de?: { salaId: string; inicio: string; fim: string; valor: string };
   para?: { salaId: string; inicio: string; fim: string; valor: string };
   camposEditados?: string[];
+  /** So em CANCELADA, e so quando houve cobranca. */
+  cobranca?: {
+    percentual: number;
+    valor: string;
+    horasQueFaltavam: number;
+    pedidoEm: string;
+  };
+  /** So em COBRANCA_DISPENSADA. */
+  dispensa?: { valor: string; motivo: string };
 };
 
 export type ResumoDaSerie = {
@@ -105,6 +137,22 @@ export type ReservaDetalhada = {
    * refeita aqui ela viveria em dois lugares.
    */
   conferenciaDoCaixa: ConferenciaDoCaixa | null;
+  /** A cobranca do cancelamento, quando ha uma. Ver ItemDaAgenda. */
+  cancelamento: CancelamentoNaTela | null;
+  /**
+   * OS INGREDIENTES DA CONTA, para a tela mostrar quanto custaria cancelar
+   * antes de confirmar — e refazer a conta quando a recepção informa a hora
+   * em que o cliente PEDIU. Nulo quando a reserva não está ativa.
+   *
+   * Não é um valor pronto de propósito: a tela chama a mesma função do
+   * servidor (`contarCancelamento`), em vez de ter uma segunda versão da
+   * regra. Quem grava continua sendo o servidor.
+   */
+  previaDoCancelamento: {
+    inicioEm: string;
+    valorCentavos: number;
+    regras: RegrasDeCancelamento;
+  } | null;
   historico: EntradaDeHistorico[];
 };
 

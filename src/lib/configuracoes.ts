@@ -22,6 +22,8 @@ import { prisma } from "@/lib/prisma";
 export type ChaveParametro =
   | "duracaoMinimaMinutos"
   | "janelaCancelamentoHoras"
+  | "cancelamentoCobrancaIntegralHoras"
+  | "cancelamentoCobrancaParcialPercentual"
   | "antecedenciaMinimaMinutos"
   | "antecedenciaMaximaDias"
   | "maximoReservasAtivas"
@@ -58,12 +60,30 @@ export const PARAMETROS: readonly DefinicaoParametro[] = [
   },
   {
     chave: "janelaCancelamentoHoras",
-    rotulo: "Prazo para o cliente cancelar ou remarcar",
+    rotulo: "Prazo para cancelar de graça (e para o cliente remarcar)",
     ajuda:
-      "Com quantas horas de antecedência, no mínimo, o cliente ainda pode cancelar ou remarcar sozinho pelo site. Passado esse prazo, só a equipe resolve. A recepção nunca fica presa a esse prazo.",
+      "Com quantas horas de antecedência, no mínimo, o cancelamento do cliente ainda é de graça. Dentro dessa janela ele continua podendo cancelar, mas o cancelamento é cobrado. É o MESMO prazo para ele remarcar sozinho: dentro da janela, só a recepção remarca — senão daria para fugir da taxa remarcando para longe e cancelando depois com folga.",
     unidade: "horas",
     minimo: 0,
     maximo: 168,
+  },
+  {
+    chave: "cancelamentoCobrancaIntegralHoras",
+    rotulo: "Cobrar o valor inteiro quando faltar menos de",
+    ajuda:
+      "Faltando este tanto de horas (ou menos) para o início, o cancelamento do cliente é cobrado por INTEIRO. Entre este prazo e o prazo de cancelamento de graça, cobra a porcentagem do campo abaixo.",
+    unidade: "horas",
+    minimo: 0,
+    maximo: 168,
+  },
+  {
+    chave: "cancelamentoCobrancaParcialPercentual",
+    rotulo: "Porcentagem cobrada na faixa do meio",
+    ajuda:
+      "Quanto cobrar do valor da reserva quando o cliente cancela dentro da janela, mas ainda fora da faixa de cobrança integral. Hoje: 50%.",
+    unidade: "%",
+    minimo: 1,
+    maximo: 100,
   },
   {
     chave: "antecedenciaMinimaMinutos",
@@ -203,6 +223,14 @@ async function validarConjunto(valores: ValoresDeParametros): Promise<string | n
   // erro aparecer em lugar nenhum.
   if (valores.mensagensHoraFinal <= valores.mensagensHoraInicial) {
     return "O horário final das mensagens automáticas precisa ser depois do inicial. Do jeito que está, nenhum lembrete poderia ser enviado.";
+  }
+
+  // A faixa de cobranca INTEGRAL dentro da faixa de graca. Se o prazo da
+  // cobranca integral passasse do prazo de graca, a faixa do meio deixaria de
+  // existir: a porcentagem parcial nunca seria aplicada, e NINGUEM receberia
+  // erro — a equipe so veria 100% em cancelamento que devia ser de 50%.
+  if (valores.cancelamentoCobrancaIntegralHoras > valores.janelaCancelamentoHoras) {
+    return "O prazo da cobrança integral ficou maior que o prazo para cancelar de graça. Do jeito que está, todo cancelamento cobrado sairia por 100% e a porcentagem do meio nunca seria usada.";
   }
 
   // Uma sala com duracao maxima MENOR que a duracao minima nunca aceitaria

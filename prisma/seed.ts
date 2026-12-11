@@ -181,9 +181,27 @@ const CONFIGURACOES = [
   },
   {
     chave: "janelaCancelamentoHoras",
+    valor: "24",
+    descricao:
+      "Antecedência mínima, em horas, para o cancelamento do cliente ser de graça. É o mesmo prazo para ele remarcar sozinho.",
+  },
+  {
+    chave: "cancelamentoCobrancaIntegralHoras",
     valor: "12",
     descricao:
-      "Antecedência mínima, em horas, para o cliente cancelar ou reagendar sozinho.",
+      "Faltando este tanto de horas ou menos, o cancelamento do cliente é cobrado por inteiro.",
+  },
+  {
+    chave: "cancelamentoCobrancaParcialPercentual",
+    valor: "50",
+    descricao:
+      "Porcentagem cobrada quando o cliente cancela dentro da janela, mas fora da faixa de cobrança integral.",
+  },
+  {
+    chave: "chavePix",
+    valor: "",
+    descricao:
+      "A chave Pix do coworking (o CNPJ), que vai na mensagem de cancelamento cobrado. Vazia: a mensagem sai sem a chave.",
   },
   {
     chave: "antecedenciaMinimaMinutos",
@@ -274,6 +292,20 @@ const TEMPLATES = [
       "📅 {{data}}\n" +
       "🕐 {{inicio}} às {{fim}}\n\n" +
       "Se quiser marcar outro horário, é só acessar o site. Estamos à disposição!",
+  },
+  {
+    chave: ChaveTemplate.cancelamento_cobrado,
+    descricao:
+      "Cancelamento feito dentro do prazo de cobrança. Leva o valor cobrado e a chave Pix.",
+    texto:
+      "Oi, {{nome}}. Sua reserva foi cancelada.\n\n" +
+      "📍 {{sala}}\n" +
+      "📅 {{data}}\n" +
+      "🕐 {{inicio}} às {{fim}}\n\n" +
+      "Como o cancelamento foi feito dentro do prazo de cobrança, " +
+      "há uma taxa de {{valor}}, conforme nossa política de cancelamento.\n\n" +
+      "Pix (CNPJ): {{pix}}\n\n" +
+      "Qualquer dúvida, fale com a recepção. Obrigado!",
   },
   {
     chave: ChaveTemplate.reserva_reagendada,

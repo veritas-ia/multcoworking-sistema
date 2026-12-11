@@ -137,6 +137,13 @@ function tempoPorExtenso(minutos: number): string {
  * todos: a reserva SEM recebimento. Nulo ali nao e falta de informacao: o
  * mensalista paga as horas dele no demonstrativo, no fim do ciclo, e cobrar um
  * recebimento no balcao dele contaria o mesmo dinheiro duas vezes.
+ *
+ * `taxaDeCancelamento` e a taxa ainda devida, como "20.00", e nula quando nao
+ * ha nenhuma — cancelamento de graca, taxa dispensada pela equipe, ou reserva
+ * que nem esta cancelada. Preenchida, e ELA que o caixa tem de bater, e nao o
+ * valor cheio da reserva: a pessoa nao usou a sala. Comparando com o valor
+ * cheio, uma taxa de 50% paga corretamente apareceria como "falta metade", e a
+ * recepcao cobraria duas vezes a mesma cliente.
  */
 export function conferirCaixaDaReserva(entrada: {
   /** O valor que a reserva vale HOJE, como "60.00". */
@@ -144,6 +151,8 @@ export function conferirCaixaDaReserva(entrada: {
   /** O valor da linha do caixa ligada a ela, ou nulo se nao houver. */
   valorRecebido: string | null;
   status: string;
+  /** A taxa de cancelamento ainda devida, como "20.00". Ver o comentario acima. */
+  taxaDeCancelamento?: string | null;
   historico: EntradaDeHistorico[];
 }): ConferenciaDoCaixa | null {
   // SEM RECEBIMENTO NAO HA O QUE CONFERIR. O dinheiro desta reserva nao
@@ -161,13 +170,14 @@ export function conferirCaixaDaReserva(entrada: {
    * mais nenhuma mudanca daria diferenca ZERO — e o aviso nunca apareceria,
    * escondendo justamente o problema: o caixa tem o dinheiro de algo que nao
    * aconteceu. Entao aqui a "sobra" e o recebido inteiro.
+   *
+   * COM TAXA DE CANCELAMENTO (09/12/2026) a conta muda: ha dinheiro devido de
+   * verdade, e o que o caixa tem de bater e a TAXA. Comparando com o valor
+   * cheio, uma taxa de 50% paga corretamente apareceria como "falta metade" —
+   * e a recepcao cobraria duas vezes a mesma cliente.
    */
   if (entrada.status === "CANCELADA") {
-    return {
-      diferencaCentavos: -noCaixa,
-      motivo: `a reserva foi cancelada e o caixa continua com ${emReais(noCaixa)} recebidos`,
-      podeRegistrarComplemento: false,
-    };
+    return conferirOCancelamento(noCaixa, entrada.taxaDeCancelamento ?? null);
   }
 
   const diferencaCentavos = emCentavos(entrada.valorDaReserva) - noCaixa;
@@ -179,6 +189,42 @@ export function conferirCaixaDaReserva(entrada: {
   return {
     diferencaCentavos,
     motivo: motivoDaDiferenca(diferencaCentavos, entrada.historico),
+    podeRegistrarComplemento: diferencaCentavos > 0,
+  };
+}
+
+/**
+ * O CAIXA DE UMA RESERVA CANCELADA.
+ *
+ * Sem taxa, qualquer dinheiro recebido e sobra. Com taxa, a diferenca e
+ * contra ela — e so ai existe botao de complemento, porque ha de fato valor a
+ * receber.
+ */
+function conferirOCancelamento(
+  noCaixa: number,
+  taxa: string | null,
+): ConferenciaDoCaixa | null {
+  if (!taxa) {
+    return {
+      diferencaCentavos: -noCaixa,
+      motivo: `a reserva foi cancelada e o caixa continua com ${emReais(noCaixa)} recebidos`,
+      podeRegistrarComplemento: false,
+    };
+  }
+
+  const devido = emCentavos(taxa);
+  const diferencaCentavos = devido - noCaixa;
+
+  if (diferencaCentavos === 0) {
+    return null;
+  }
+
+  return {
+    diferencaCentavos,
+    motivo:
+      diferencaCentavos > 0
+        ? `o cancelamento fora do prazo é cobrado em ${emReais(devido)} e o caixa tem ${emReais(noCaixa)}`
+        : `o cancelamento fora do prazo é cobrado em ${emReais(devido)} e o caixa tem ${emReais(noCaixa)} recebidos`,
     podeRegistrarComplemento: diferencaCentavos > 0,
   };
 }

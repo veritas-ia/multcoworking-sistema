@@ -77,8 +77,10 @@ export function EtapaConfirmacao({
           >
             Minhas reservas
           </Link>
-          . Você pode fazer isso sozinho até {janelaCancelamentoHoras} horas
-          antes do início.
+          . Cancelar dá a qualquer momento; remarcar sozinho, até{" "}
+          {janelaCancelamentoHoras} horas antes do início. Cancelando com{" "}
+          {janelaCancelamentoHoras} horas ou menos há cobrança — a tela mostra
+          quanto antes de você confirmar.
         </p>
       </div>
 

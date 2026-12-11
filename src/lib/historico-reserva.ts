@@ -32,7 +32,15 @@ export type AcaoDoHistorico =
    * Fica no historico, e nao so no caixa, porque e aqui que se explica por que
    * ha duas entradas de dinheiro para a mesma reserva.
    */
-  | "COMPLEMENTO";
+  | "COMPLEMENTO"
+  /**
+   * A equipe PERDOOU a taxa de um cancelamento fora do prazo.
+   *
+   * Acao propria, e nao um campo dentro de "CANCELADA": a dispensa acontece
+   * depois, por outra pessoa, e com outro motivo. Enfiada na linha do
+   * cancelamento, ela reescreveria o que ja estava registrado.
+   */
+  | "COBRANCA_DISPENSADA";
 
 export type AutorDaAcao =
   | { por: "CLIENTE" }
@@ -74,6 +82,24 @@ export type EntradaDeHistorico = AutorDaAcao & {
    * criaria mais uma entrada de dinheiro que nao existe.
    */
   complemento?: { valor: string; lancamentoId: string };
+  /**
+   * So em CANCELADA: a conta da taxa, como ela foi feita naquele instante.
+   *
+   * Guarda tambem O QUE FALTAVA e QUANDO O CLIENTE PEDIU, porque os tres
+   * numeros da regra (24h, 12h, 50%) sao editaveis no painel: sem isso,
+   * ninguem conseguiria explicar daqui a seis meses por que aquela reserva foi
+   * cobrada em 50% e outra parecida em 100%.
+   *
+   * Ausente quando o cancelamento foi de graca — nao ha conta para explicar.
+   */
+  cobranca?: {
+    percentual: number;
+    valor: string;
+    horasQueFaltavam: number;
+    pedidoEm: string;
+  };
+  /** So em COBRANCA_DISPENSADA: quanto deixou de ser cobrado, e por que. */
+  dispensa?: { valor: string; motivo: string };
 };
 
 /** Acrescenta uma linha sem perder o que ja estava la. */

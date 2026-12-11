@@ -21,9 +21,15 @@ const ROTULO_DO_STATUS: Record<string, string> = {
 /**
  * Um cartao de reserva.
  *
- * Os botoes so aparecem para reserva futura e ativa. Quando faltam 12h ou
- * menos, eles ficam desabilitados COM a explicacao ao lado — nao some da tela,
- * senao a pessoa fica procurando o botao que desapareceu.
+ * CANCELAR NAO TEM MAIS PRAZO (regra do dono, 09/12/2026): o cliente cancela a
+ * qualquer hora, inclusive na hora da reserva — pagando. O preco aparece no
+ * proprio cartao, antes de qualquer clique.
+ *
+ * REMARCAR CONTINUA COM PRAZO, e nao e detalhe: liberado dentro da janela, a
+ * taxa nao valeria nada — bastaria empurrar a reserva para a semana seguinte
+ * de graca e cancelar aquela com folga. Dentro do prazo o botao SAI da tela,
+ * com a explicacao de que a recepcao remarca; deixa-lo desabilitado faria a
+ * pessoa clicar e nao entender por que nada acontece.
  */
 export function CartaoDeReserva({
   reserva,
@@ -84,19 +90,20 @@ export function CartaoDeReserva({
       {encerrada ? null : (
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap gap-2">
+            {reserva.podeRemarcar ? (
+              <Botao
+                aparencia="primario"
+                largura="conteudo"
+                onClick={aoReagendar}
+                className="flex-1"
+              >
+                Reagendar
+              </Botao>
+            ) : null}
             <Botao
-              aparencia="primario"
+              aparencia={reserva.podeRemarcar ? "secundario" : "primario"}
               largura="conteudo"
-              disabled={!reserva.podeAlterar}
-              onClick={aoReagendar}
-              className="flex-1"
-            >
-              Reagendar
-            </Botao>
-            <Botao
-              aparencia="secundario"
-              largura="conteudo"
-              disabled={!reserva.podeAlterar}
+              disabled={!reserva.podeCancelar}
               onClick={aoCancelar}
               className="flex-1"
             >
@@ -104,15 +111,49 @@ export function CartaoDeReserva({
             </Botao>
           </div>
 
-          {reserva.podeAlterar ? null : (
-            <p className="rounded-lg border border-border bg-bg-secondary p-3 text-sm leading-relaxed text-text-secondary">
-              Faltam menos de {janelaHoras} horas para o início, então não dá mais
-              para remarcar ou cancelar por aqui. Fale com a recepção pelo
-              WhatsApp que a equipe resolve com você.
-            </p>
-          )}
+          <AvisoDoPrazo reserva={reserva} janelaHoras={janelaHoras} />
         </div>
       )}
     </li>
+  );
+}
+
+/**
+ * O QUE ESTA RESERVA CUSTA PARA DESMARCAR, e por que remarcar saiu da tela.
+ *
+ * Os dois avisos vem juntos de proposito: quem perdeu o "Reagendar" precisa
+ * saber ao mesmo tempo que a recepcao remarca e que cancelar aqui tem preco.
+ *
+ * O VALOR NAO E CALCULADO AQUI. Ele vem do servidor, do valor congelado na
+ * reserva — mesma regra dos R$ 70 cobrados a mais na planilha da Toca: nenhum
+ * total se digita nem se multiplica na tela.
+ */
+function AvisoDoPrazo({
+  reserva,
+  janelaHoras,
+}: {
+  reserva: ReservaDoCliente;
+  janelaHoras: number;
+}) {
+  const cobranca = reserva.cobrancaSeCancelarAgora;
+
+  if (!cobranca) {
+    return null;
+  }
+
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-destructive bg-destructive/10 p-3 text-sm leading-relaxed">
+      <p className="font-semibold text-destructive">
+        Cancelar agora custa {emReais(Math.round(Number(cobranca.valor) * 100))}{" "}
+        ({cobranca.percentual}% do valor da reserva).
+      </p>
+      {reserva.podeRemarcar ? null : (
+        <p className="text-text-secondary">
+          Faltam menos de {janelaHoras} horas para o início, então não dá mais
+          para remarcar por aqui. Fale com a recepção pelo WhatsApp — a equipe
+          remarca com você, sem custo, quando dá.
+        </p>
+      )}
+    </div>
   );
 }

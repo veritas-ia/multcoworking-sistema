@@ -567,7 +567,6 @@ export function FluxoDeReserva({
             fim={fim}
             nome={nome.trim()}
             telefoneMascarado={telefoneMascarado}
-            janelaCancelamentoHoras={iniciais.agenda.janelaCancelamentoHoras}
             horaInicioNoturno={iniciais.agenda.horaInicioNoturno}
             pessoas={perguntarPessoas && pessoas !== "" ? Number(pessoas) : null}
             categoria={categoria}

@@ -11,8 +11,23 @@ export type ReservaDoCliente = {
   fim: string;
   valor: string;
   status: string;
-  /** Ja considera prazo e status. Quem decide e o servidor. */
-  podeAlterar: boolean;
+  /**
+   * REMARCAR tem prazo; CANCELAR nao tem mais (regra de 09/12/2026).
+   *
+   * Se remarcar fosse liberado dentro da janela, a taxa de cancelamento nao
+   * valeria nada: bastaria empurrar a reserva para a semana seguinte de graca
+   * e cancelar aquela com folga. Quem decide e o servidor.
+   */
+  podeRemarcar: boolean;
+  podeCancelar: boolean;
+  /**
+   * Quanto o cancelamento custaria AGORA. Nulo = de graca.
+   *
+   * Vem calculado do servidor, com o valor congelado na reserva — a tela nunca
+   * multiplica nada: e o mesmo principio dos R$ 70 cobrados a mais na planilha
+   * da Toca, onde um total digitado nao batia com as linhas.
+   */
+  cobrancaSeCancelarAgora: { percentual: number; valor: string } | null;
 };
 
 export type ListaDeReservas = {

@@ -13,6 +13,11 @@ import type { Sala } from "@/components/reserva/tipos";
 import { AvisoDeErro, Carregando } from "@/components/ui/avisos";
 import { Botao } from "@/components/ui/botao";
 import { Campo } from "@/components/ui/campo";
+import {
+  antecedenciaPorExtenso,
+  cobrancaPorExtenso,
+  contarCancelamento,
+} from "@/lib/cancelamento-cobrado";
 import { formatarEnquantoDigita } from "@/lib/telefone";
 import { cn } from "@/lib/utils";
 
@@ -21,6 +26,7 @@ import {
   buscarSerie,
   cancelarComoAdmin,
   cancelarSerie,
+  dispensarCobranca,
   editarCadastroDaReserva,
   esticarTermino,
   excluirReservaComoAdmin,
@@ -96,6 +102,11 @@ function DetalheDaReserva({
   const [enviando, setEnviando] = useState(false);
   const [erroDaAcao, setErroDaAcao] = useState<string | null>(null);
   const [confirmandoCancelamento, setConfirmandoCancelamento] = useState(false);
+  /**
+   * Quando o CLIENTE pediu o cancelamento, no relógio de São Paulo.
+   * Vazio = agora, que é o caso normal. Ver `PedidoDoCancelamento`.
+   */
+  const [pedidoEm, setPedidoEm] = useState("");
   /** A exclusão pede motivo antes de acontecer: ele é a única prova que fica. */
   const [excluindo, setExcluindo] = useState(false);
   const [motivoDaExclusao, setMotivoDaExclusao] = useState("");
@@ -174,8 +185,9 @@ function DetalheDaReserva({
     setEnviando(true);
     setErroDaAcao(null);
     try {
-      await cancelarComoAdmin(reservaId);
+      await cancelarComoAdmin(reservaId, pedidoEm || undefined);
       setConfirmandoCancelamento(false);
+      setPedidoEm("");
       recarregar();
     } catch (problema: unknown) {
       setErroDaAcao(mensagemDoErro(problema));
@@ -256,6 +268,24 @@ function DetalheDaReserva({
     setErroDaAcao(null);
     try {
       await desfazerRecebimento(reservaId);
+      recarregar();
+    } catch (problema: unknown) {
+      setErroDaAcao(mensagemDoErro(problema));
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  /**
+   * A EQUIPE PERDOA A TAXA de um cancelamento fora do prazo.
+   *
+   * O valor NAO vem da tela: o que se dispensa e a taxa ja gravada na reserva.
+   */
+  async function dispensar(motivo: string): Promise<void> {
+    setEnviando(true);
+    setErroDaAcao(null);
+    try {
+      await dispensarCobranca(reservaId, motivo);
       recarregar();
     } catch (problema: unknown) {
       setErroDaAcao(mensagemDoErro(problema));
@@ -420,6 +450,20 @@ function DetalheDaReserva({
             {ativa ? (
               confirmandoCancelamento ? (
                 <div className="flex flex-col gap-3 rounded-lg border border-destructive bg-bg-primary p-4">
+                  {/*
+                    A HORA DO PEDIDO vem ANTES dos botões, de propósito: é ela
+                    que decide se há cobrança, e a recepção precisa ver o valor
+                    antes de confirmar — não depois.
+                  */}
+                  {reserva.previaDoCancelamento ? (
+                    <PedidoDoCancelamento
+                      previa={reserva.previaDoCancelamento}
+                      valor={reserva.valor}
+                      pedidoEm={pedidoEm}
+                      aoTrocar={setPedidoEm}
+                    />
+                  ) : null}
+
                   {serie && serie.futurasAtivas > 1 ? (
                     <>
                       <p className="text-sm font-medium text-text-primary">
@@ -444,7 +488,10 @@ function DetalheDaReserva({
                         <Botao
                           aparencia="secundario"
                           disabled={enviando}
-                          onClick={() => setConfirmandoCancelamento(false)}
+                          onClick={() => {
+                            setConfirmandoCancelamento(false);
+                            setPedidoEm("");
+                          }}
                         >
                           Voltar
                         </Botao>
@@ -473,7 +520,10 @@ function DetalheDaReserva({
                           aparencia="secundario"
                           largura="conteudo"
                           disabled={enviando}
-                          onClick={() => setConfirmandoCancelamento(false)}
+                          onClick={() => {
+                            setConfirmandoCancelamento(false);
+                            setPedidoEm("");
+                          }}
                         >
                           Voltar
                         </Botao>
@@ -562,7 +612,19 @@ function DetalheDaReserva({
                 </div>
               )
             ) : reserva.status === "CANCELADA" ? (
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-3">
+                {/*
+                  A COBRANCA, quando houve. Nulo tambem no cancelamento de
+                  graca — e por isso nao ha "cobranca de R$ 0,00" na tela de
+                  quem cancelou com folga.
+                */}
+                {reserva.cancelamento ? (
+                  <CobrancaDoCancelamento
+                    cancelamento={reserva.cancelamento}
+                    enviando={enviando}
+                    aoDispensar={(motivo) => void dispensar(motivo)}
+                  />
+                ) : null}
                 <p className="text-sm text-text-secondary">
                   Reserva cancelada. Se o cancelamento foi engano, dá para
                   desfazer — desde que ninguém tenha pegado a sala nesse
@@ -1129,5 +1191,197 @@ function FormularioDeTempoExtra({
         </Botao>
       </div>
     </div>
+  );
+}
+
+/**
+ * QUANDO O CLIENTE PEDIU o cancelamento, com a conta já feita ao lado.
+ *
+ * Isto existe por um caso que acontece toda semana: a cliente manda mensagem
+ * às 10h de segunda pedindo para cancelar a reserva de terça às 18h (faltavam
+ * 32 h, sem cobrança), e a recepção só vê e cancela no sistema às 16h de
+ * terça. Gravando a hora em que o SISTEMA foi mexido, o sistema cobraria 100%
+ * de quem fez tudo certo.
+ *
+ * EM BRANCO É O CASO NORMAL — o cliente está pedindo agora. Nesse caso a tela
+ * não manda hora nenhuma e quem carimba é o relógio do servidor.
+ */
+function PedidoDoCancelamento({
+  previa,
+  valor,
+  pedidoEm,
+  aoTrocar,
+}: {
+  previa: NonNullable<ReservaDetalhada["previaDoCancelamento"]>;
+  valor: string;
+  pedidoEm: string;
+  aoTrocar: (valor: string) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-3">
+      <Campo
+        etiqueta="Quando o cliente pediu o cancelamento"
+        type="datetime-local"
+        value={pedidoEm}
+        onChange={(evento) => aoTrocar(evento.target.value)}
+        dica="Deixe em branco se ele está pedindo agora. Se a mensagem chegou antes e você só está registrando agora, informe a hora da mensagem — é ela que decide a cobrança."
+      />
+      <FraseDaCobranca previa={previa} valor={valor} pedidoEm={pedidoEm} />
+    </div>
+  );
+}
+
+/**
+ * "Cobrar R$ 20,00 (50% de R$ 40,00): o pedido veio faltando 11 h."
+ *
+ * A conta aqui é PRÉVIA: ela chama a MESMA função do servidor
+ * (`contarCancelamento`), e não uma segunda versão da regra. Quem grava refaz
+ * a conta lá, com o relógio de São Paulo.
+ */
+function FraseDaCobranca({
+  previa,
+  valor,
+  pedidoEm,
+}: {
+  previa: NonNullable<ReservaDetalhada["previaDoCancelamento"]>;
+  valor: string;
+  pedidoEm: string;
+}) {
+  const instante = pedidoEm ? new Date(pedidoEm) : new Date();
+
+  // Hora pela metade enquanto a pessoa digita: nao da para contar nada ainda.
+  if (Number.isNaN(instante.getTime())) {
+    return null;
+  }
+
+  const conta = contarCancelamento({
+    inicio: new Date(previa.inicioEm),
+    pedidoEm: instante,
+    valorCentavos: previa.valorCentavos,
+    regras: previa.regras,
+  });
+  const antecedencia = antecedenciaPorExtenso(conta.horasQueFaltavam);
+
+  if (conta.faixa === "LIVRE") {
+    return (
+      <p className="rounded-lg border border-border bg-bg-secondary p-3 text-sm leading-relaxed text-text-secondary">
+        Sem cobrança: o pedido veio {antecedencia}, mais de{" "}
+        {previa.regras.horasParaCancelarDeGraca} h antes.
+      </p>
+    );
+  }
+
+  return (
+    <p className="rounded-lg border border-destructive bg-destructive/10 p-3 text-sm leading-relaxed font-medium text-destructive">
+      Cobrar{" "}
+      {cobrancaPorExtenso({
+        percentual: conta.percentual,
+        valorCentavos: conta.valorCentavos,
+        valorDaReservaCentavos: Math.round(Number(valor) * 100),
+      })}
+      : o pedido veio {antecedencia}.
+    </p>
+  );
+}
+
+/**
+ * O BLOCO DA RESERVA JÁ CANCELADA, quando houve cobrança.
+ *
+ * Escreve a conta pronta (hora do pedido, quanto faltava e quanto cobrar) e
+ * oferece DISPENSAR — para o caso em que a hora está certa e o coworking
+ * decide não cobrar: o ar quebrou e foi o coworking que pediu para desmarcar,
+ * ou é cortesia a um mensalista antigo.
+ */
+function CobrancaDoCancelamento({
+  cancelamento,
+  enviando,
+  aoDispensar,
+}: {
+  cancelamento: NonNullable<ReservaDetalhada["cancelamento"]>;
+  enviando: boolean;
+  aoDispensar: (motivo: string) => void;
+}) {
+  const dispensada = Boolean(cancelamento.dispensadoEm);
+
+  return (
+    <div
+      className={cn(
+        "flex flex-col gap-3 rounded-lg border p-4",
+        dispensada ? "border-border bg-bg-secondary" : "border-2 border-destructive bg-destructive/10",
+      )}
+    >
+      <p
+        className={cn(
+          "text-sm leading-relaxed font-bold",
+          dispensada ? "text-text-secondary" : "text-destructive",
+        )}
+      >
+        {cancelamento.resumo}
+      </p>
+
+      {dispensada ? null : (
+        <Dispensa enviando={enviando} aoDispensar={aoDispensar} />
+      )}
+    </div>
+  );
+}
+
+const LINK =
+  "self-start text-sm text-destructive underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black";
+
+/**
+ * "Dispensar esta cobrança", com motivo obrigatório.
+ *
+ * DISPENSAR NÃO É CONSERTAR A HORA. Se a hora está errada, o certo é desfazer
+ * o cancelamento e cancelar de novo informando quando o cliente pediu —
+ * tratar isso como dispensa faria o histórico dizer "a equipe perdoou essa
+ * cliente" quando a verdade é que ela nunca devia nada.
+ */
+function Dispensa({
+  enviando,
+  aoDispensar,
+}: {
+  enviando: boolean;
+  aoDispensar: (motivo: string) => void;
+}) {
+  const [abrindo, setAbrindo] = useState(false);
+  const [motivo, setMotivo] = useState("");
+  const fechar = (): void => {
+    setAbrindo(false);
+    setMotivo("");
+  };
+
+  if (!abrindo) {
+    return (
+      <button type="button" className={LINK} onClick={() => setAbrindo(true)}>
+        Dispensar esta cobrança
+      </button>
+    );
+  }
+
+  return (
+    <>
+      <Campo
+        etiqueta="Por que esta cobrança não será feita"
+        value={motivo}
+        maxLength={200}
+        placeholder="o ar da sala quebrou e fomos nós que pedimos para desmarcar"
+        onChange={(evento) => setMotivo(evento.target.value)}
+        dica="Fica guardado no histórico de ações. Se o problema é a HORA do pedido, não dispense: desfaça o cancelamento e cancele de novo informando a hora da mensagem do cliente."
+      />
+      <div className="flex flex-wrap gap-2">
+        <Botao
+          aparencia="primario"
+          largura="conteudo"
+          disabled={enviando || motivo.trim().length < 3}
+          onClick={() => aoDispensar(motivo)}
+        >
+          Dispensar a cobrança
+        </Botao>
+        <Botao aparencia="secundario" largura="conteudo" disabled={enviando} onClick={fechar}>
+          Deixar como está
+        </Botao>
+      </div>
+    </>
   );
 }

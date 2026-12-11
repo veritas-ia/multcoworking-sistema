@@ -1435,6 +1435,28 @@ function descricaoDaReserva(reserva: {
 }
 
 /**
+ * A TAXA DE CANCELAMENTO que ainda pode ser cobrada, em texto de dinheiro.
+ *
+ * NULO em todos os outros casos: reserva ativa (quem paga é a reserva),
+ * cancelamento de graça (não há taxa) e taxa dispensada pela equipe.
+ */
+function taxaCobravel(reserva: {
+  status: string;
+  cancelamentoValor: Prisma.Decimal | null;
+  cancelamentoDispensadoEm: Date | null;
+}): string | null {
+  if (reserva.status !== "CANCELADA") {
+    return null;
+  }
+
+  if (!reserva.cancelamentoValor || reserva.cancelamentoDispensadoEm) {
+    return null;
+  }
+
+  return comoTexto(reserva.cancelamentoValor);
+}
+
+/**
  * A RECEPÇÃO RECEBEU O PAGAMENTO DE UMA RESERVA.
  *
  * É ação de uma PESSOA, nunca automática: o sistema não tem como saber que
@@ -1463,6 +1485,9 @@ export async function registrarRecebimentoDaReserva(entrada: {
       status: true,
       clienteId: true,
       empresaId: true,
+      cancelamentoValor: true,
+      cancelamentoPercentual: true,
+      cancelamentoDispensadoEm: true,
       sala: { select: { nome: true } },
       lancamento: { select: { id: true } },
     },
@@ -1476,18 +1501,29 @@ export async function registrarRecebimentoDaReserva(entrada: {
   }
 
   /*
-   * RESERVA CANCELADA NÃO GERA RECEITA.
+   * RESERVA CANCELADA: SÓ ENTRA PELA TAXA DE CANCELAMENTO (09/12/2026).
    *
-   * O caixa passaria a mostrar dinheiro de algo que não aconteceu. Se o
-   * cliente pagou e desmarcou depois, e o coworking ficou com o valor, isso é
-   * outra coisa — a equipe lança à mão, com a descrição dizendo o que foi.
+   * Antes era uma recusa seca, e estava certa pela regra de então: o caixa
+   * passaria a mostrar dinheiro de algo que não aconteceu.
+   *
+   * Agora existe um terceiro caso — o cancelamento fora do prazo, que é
+   * cobrado. Ali há dinheiro de verdade a receber, e o valor NÃO é o da
+   * reserva: é a taxa gravada nela (50% ou 100%). Cobrar o valor cheio seria
+   * cobrar a sala que a pessoa não usou.
+   *
+   * Continua recusado: cancelamento SEM taxa (de graça) e cancelamento cuja
+   * taxa a equipe DISPENSOU. Deixar a dispensa passar aqui faria o perdão da
+   * equipe não valer nada, e ninguém desconfiaria do número.
    */
-  if (reserva.status === "CANCELADA") {
+  const taxaDoCancelamento = taxaCobravel(reserva);
+
+  if (reserva.status === "CANCELADA" && !taxaDoCancelamento) {
     return {
       ok: false,
       falha: {
-        motivo:
-          "Esta reserva está cancelada. Se o cliente pagou e não usou, lance à mão explicando o caso.",
+        motivo: reserva.cancelamentoDispensadoEm
+          ? "A cobrança deste cancelamento foi dispensada pela equipe. Se mesmo assim houve pagamento, lance à mão explicando o caso."
+          : "Esta reserva está cancelada e não há cobrança a fazer. Se o cliente pagou e não usou, lance à mão explicando o caso.",
         codigo: "RESERVA_CANCELADA",
       },
     };
@@ -1533,10 +1569,13 @@ export async function registrarRecebimentoDaReserva(entrada: {
 
   const criado = await prisma.lancamento.create({
     data: {
-      descricao: descricaoDaReserva(reserva),
+      descricao: taxaDoCancelamento
+        ? `Cancelamento fora do prazo · ${descricaoDaReserva(reserva)}`
+        : descricaoDaReserva(reserva),
       // O VALOR É O CONGELADO NA RESERVA, nunca um recálculo: o preço da sala
       // pode ter mudado desde então, e o cliente pagou o que estava gravado.
-      valor: comoTexto(reserva.valor),
+      // No cancelamento cobrado, é a TAXA congelada — nunca o valor cheio.
+      valor: taxaDoCancelamento ?? comoTexto(reserva.valor),
       categoriaId,
       clienteId: reserva.clienteId,
       empresaId: reserva.empresaId,
@@ -1641,6 +1680,8 @@ export async function registrarComplementoDaReserva(entrada: {
         clienteId: true,
         empresaId: true,
         historicoAlteracoes: true,
+        cancelamentoValor: true,
+        cancelamentoDispensadoEm: true,
         sala: { select: { nome: true } },
         lancamento: { select: { valor: true } },
       },
@@ -1669,6 +1710,7 @@ export async function registrarComplementoDaReserva(entrada: {
       valorDaReserva: comoTexto(reserva.valor),
       valorRecebido: comoTexto(reserva.lancamento.valor),
       status: reserva.status,
+      taxaDeCancelamento: taxaCobravel(reserva),
       historico,
     });
 

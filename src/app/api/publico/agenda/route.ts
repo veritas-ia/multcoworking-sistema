@@ -30,13 +30,17 @@ export type RespostaAgenda = {
   antecedenciaMinimaMinutos: number;
   antecedenciaMaximaDias: number;
   duracaoMinimaMinutos: number;
-  /** Horas de antecedencia para o cliente cancelar sozinho (a regra das 12h). */
+  /**
+   * Horas de antecedencia para cancelar SEM COBRANCA — e tambem o prazo para
+   * o cliente remarcar sozinho. Os dois andam juntos de proposito: liberado
+   * remarcar dentro da janela, a taxa de cancelamento nao valeria nada.
+   */
   janelaCancelamentoHoras: number;
   /** A partir de que hora vale o preco noturno das salas. */
   horaInicioNoturno: string;
   /** O horario fixo da diaria (dia inteiro). */
   diaria: { inicio: string; fim: string };
-  /** Textos de politica editaveis no painel, com {{horas}} ja trocado. */
+  /** Textos de politica editaveis no painel, com as variaveis ja trocadas. */
   textos: { politicaCancelamento: string; avisoDoValor: string };
 };
 
@@ -57,7 +61,11 @@ export async function GET(): Promise<NextResponse<RespostaAgenda>> {
     carregarParametros(),
   ]);
 
-  const textos = await textosParaOSite(parametros.janelaCancelamentoHoras);
+  const textos = await textosParaOSite({
+    horasParaCancelarDeGraca: parametros.janelaCancelamentoHoras,
+    horasParaCobrancaIntegral: parametros.cancelamentoCobrancaIntegralHoras,
+    percentualParcial: parametros.cancelamentoCobrancaParcialPercentual,
+  });
   const horaInicioNoturno = await lerHoraInicioNoturno();
   const diaria = await horarioDaDiaria();
 

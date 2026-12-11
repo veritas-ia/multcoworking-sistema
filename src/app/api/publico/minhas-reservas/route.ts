@@ -19,7 +19,16 @@ export type ReservaParaTela = {
   fim: string;
   valor: string;
   status: string;
-  podeAlterar: boolean;
+  /** Da para REMARCAR sozinho? Dentro da janela, so a recepcao remarca. */
+  podeRemarcar: boolean;
+  podeCancelar: boolean;
+  /**
+   * Quanto custa cancelar AGORA. Nulo = de graca.
+   *
+   * O numero vem do servidor, nunca calculado no navegador: a regra em dois
+   * lugares daria um valor na tela e outro na mensagem que o cliente recebe.
+   */
+  cobrancaSeCancelarAgora: { percentual: number; valor: string } | null;
 };
 
 /**
@@ -40,14 +49,14 @@ export async function GET(requisicao: NextRequest): Promise<NextResponse> {
     );
   }
 
-  const { futuras, historico, janelaHoras } = await listarDoTelefone(telefone);
+  const { futuras, historico, janelaHoras, regras } = await listarDoTelefone(telefone);
 
   return NextResponse.json({
     futuras: futuras.map(paraTela),
     historico: historico.map(paraTela),
     janelaCancelamentoHoras: janelaHoras,
     horaInicioNoturno: await lerHoraInicioNoturno(),
-    textos: await textosParaOSite(janelaHoras),
+    textos: await textosParaOSite(regras),
   });
 }
 
@@ -61,6 +70,8 @@ function paraTela(reserva: ReservaNaLista): ReservaParaTela {
     fim: horaLocalDe(reserva.fim),
     valor: reserva.valor,
     status: reserva.status,
-    podeAlterar: reserva.podeAlterar,
+    podeRemarcar: reserva.podeRemarcar,
+    podeCancelar: reserva.podeCancelar,
+    cobrancaSeCancelarAgora: reserva.cobrancaSeCancelarAgora,
   };
 }

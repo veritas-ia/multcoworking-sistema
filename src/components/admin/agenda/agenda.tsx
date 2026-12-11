@@ -24,6 +24,7 @@ import { NovoBloqueio } from "./novo-bloqueio";
 import { RelatorioDaSerieCriada } from "./relatorio-da-serie";
 import { PainelDaReserva } from "./painel-da-reserva";
 import { VISOES, type ItemDaAgenda, type Visao } from "./tipos";
+import { apareceNaAgenda } from "./cores";
 import { VisaoDiaria } from "./visao-diaria";
 import { VisaoMensal } from "./visao-mensal";
 import { VisaoSemanal } from "./visao-semanal";
@@ -53,6 +54,16 @@ export function AgendaDoPainel({ hoje }: { hoje: string }) {
   const [criandoReserva, setCriandoReserva] = useState(false);
   const [criandoBloqueio, setCriandoBloqueio] = useState(false);
   const [recado, setRecado] = useState<string | null>(null);
+  /*
+   * CANCELAMENTO DE GRACA SOME DA AGENDA (pedido do dono, 09/12/2026): "se eu
+   * entrei, cancelei, que sumiu... nem aparece como cancelado". O cobrado FICA,
+   * em vermelho, porque ha dinheiro a receber.
+   *
+   * A chavinha existe para a equipe nao perder o "Desfazer cancelamento", que
+   * so aparece clicando no bloco: sem ela, um cancelamento por engano ficaria
+   * sem volta.
+   */
+  const [mostrarCanceladas, setMostrarCanceladas] = useState(false);
   const [relatorio, setRelatorio] = useState<RelatorioDaSerie | null>(null);
 
   const periodo = useMemo(() => faixaDaVisao(visao, data), [visao, data]);
@@ -133,6 +144,7 @@ export function AgendaDoPainel({ hoje }: { hoje: string }) {
   }
 
   const salasVisiveis = salaId ? salas.filter((sala) => sala.id === salaId) : salas;
+  const visiveis = itens?.filter((item) => apareceNaAgenda(item, mostrarCanceladas)) ?? null;
 
   return (
     <div className="flex flex-col gap-5">
@@ -234,6 +246,18 @@ export function AgendaDoPainel({ hoje }: { hoje: string }) {
               ))}
             </select>
           </label>
+
+          <label className="flex min-h-11 items-center gap-2">
+            <input
+              type="checkbox"
+              checked={mostrarCanceladas}
+              onChange={(evento) => setMostrarCanceladas(evento.target.checked)}
+              className="size-4 accent-black"
+            />
+            <span className="text-sm text-text-secondary">
+              Mostrar canceladas sem cobrança
+            </span>
+          </label>
         </div>
       </div>
 
@@ -248,7 +272,7 @@ export function AgendaDoPainel({ hoje }: { hoje: string }) {
 
       {erro ? <AvisoDeErro mensagem={erro} aoTentarDeNovo={recarregar} /> : null}
 
-      {itens === null ? (
+      {itens === null || visiveis === null ? (
         <Carregando texto="Buscando as reservas…" />
       ) : (
         <>
@@ -257,7 +281,7 @@ export function AgendaDoPainel({ hoje }: { hoje: string }) {
               data={data}
               salas={salasVisiveis}
               agenda={regras}
-              itens={itens}
+              itens={visiveis}
               aoAbrirItem={setItemAberto}
             />
           ) : null}
@@ -267,7 +291,7 @@ export function AgendaDoPainel({ hoje }: { hoje: string }) {
               data={data}
               salas={salasVisiveis}
               agenda={regras}
-              itens={itens}
+              itens={visiveis}
               aoAbrirDia={(dia, sala) => irPara({ visao: "dia", data: dia, sala })}
             />
           ) : null}
@@ -277,7 +301,7 @@ export function AgendaDoPainel({ hoje }: { hoje: string }) {
               mes={mesDe(data)}
               hoje={hoje}
               agenda={regras}
-              itens={itens}
+              itens={visiveis}
               aoAbrirDia={(dia) => irPara({ visao: "dia", data: dia })}
             />
           ) : null}

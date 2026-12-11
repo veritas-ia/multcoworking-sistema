@@ -70,6 +70,12 @@ enum ChaveTemplate {
   demonstrativo_mensal
   /// A equipe esticou o termino porque o cliente ficou mais tempo.
   reserva_estendida
+  /// Cancelamento fora do prazo, COM cobranca. Texto proprio porque o de
+  /// `reserva_cancelada` nao fala de dinheiro: o cliente precisa receber o
+  /// valor e a chave Pix na mesma mensagem que avisa do cancelamento.
+  /// Variaveis: {{nome}}, {{sala}}, {{data}}, {{inicio}}, {{fim}},
+  /// {{valor}} (o cobrado) e {{pix}}.
+  cancelamento_cobrado
 }
 
 /// De quanto em quanto tempo uma serie se repete (Fase 9).
@@ -162,6 +168,11 @@ enum TipoDeAcao {
   /// nao LANCAMENTO_EXCLUIDO: esta e acao de RECEPCAO, e quem nao ve o
   /// Financeiro precisa continuar vendo a prova do proprio trabalho.
   RECEBIMENTO_DESFEITO
+
+  /// A equipe perdoou a taxa de um cancelamento fora do prazo. Com motivo
+  /// obrigatorio: daqui a seis meses ninguem lembra por que aquela cliente nao
+  /// foi cobrada, e sem explicacao a proxima pessoa acha que o sistema errou.
+  COBRANCA_CANCELAMENTO_DISPENSADA
 }
 
 enum TipoOcupacao {
@@ -577,6 +588,19 @@ model Demonstrativo {
   /// que o cliente ja recebeu. Nulo = nao havia consumo no periodo.
   emporio Json?
 
+  /// OS CANCELAMENTOS COBRADOS do periodo, congelados na emissao:
+  /// [{ "dia": "2026-12-11", "sala": "Sala CI", "inicio": "18:00",
+  ///    "fim": "19:00", "percentual": 50, "valorCentavos": 2000 }]
+  ///
+  /// NULO = nao houve cancelamento cobrado no periodo — e e o que todo
+  /// documento emitido antes desta coluna existir continua dizendo.
+  ///
+  /// ESTAS LINHAS NAO SAO HORA USADA. Elas somam no total, mas nao entram nas
+  /// horas e NAO consomem a cota do plano: a pessoa nao usou a sala. Tratadas
+  /// como hora, um cancelamento comeria horas que o cliente ainda tem direito
+  /// de usar no mes — e o numero continuaria parecendo certo.
+  cancelamentos Json?
+
   /// Total escrito a mao, quando houve renegociacao. NULO e o normal: vale a
   /// soma que o sistema faz. Existe porque o dono pediu a saida de emergencia,
   /// avisando que e raro — e por isso ele aparece destacado na tela.
@@ -693,6 +717,30 @@ model Reserva {
   criadoEm     DateTime  @default(now()) @map("criado_em") @db.Timestamptz(3)
   atualizadoEm DateTime  @updatedAt @map("atualizado_em") @db.Timestamptz(3)
   canceladoEm  DateTime? @map("cancelado_em") @db.Timestamptz(3)
+
+  /// CANCELAMENTO COBRADO (regra de 09/12/2026).
+  ///
+  /// `canceladoEm` continua significando "quando o SISTEMA registrou". Este
+  /// campo e "quando o CLIENTE PEDIU", que e o instante da conta: a recepcao
+  /// informa a hora da mensagem no WhatsApp, que pode ser de um dia antes.
+  ///
+  /// Preenchido em TODO cancelamento daqui para frente, inclusive no de graca:
+  /// e ele que distingue "a conta foi feita e deu zero" das 43 reservas
+  /// canceladas antes desta regra existir, em que os tres campos sao nulos.
+  cancelamentoPedidoEm DateTime? @map("cancelamento_pedido_em") @db.Timestamptz(3)
+
+  /// Quanto cobrar, CONGELADO no instante do cancelamento. Nulo = nada a
+  /// cobrar. Congelado porque os tres numeros (24h, 12h, 50%) sao editaveis no
+  /// painel: recalcular depois contaria uma historia diferente da que o cliente
+  /// recebeu. Mesma regra do valor congelado na reserva.
+  cancelamentoPercentual Int?     @map("cancelamento_percentual")
+  cancelamentoValor      Decimal? @map("cancelamento_valor") @db.Decimal(10, 2)
+
+  /// A equipe dispensou esta cobranca (o coworking e que pediu para desmarcar,
+  /// cortesia a um mensalista antigo). O valor acima FICA gravado de proposito:
+  /// sem ele ninguem saberia de quanto era a cobranca perdoada. O motivo e quem
+  /// dispensou ficam no Historico de acoes.
+  cancelamentoDispensadoEm DateTime? @map("cancelamento_dispensado_em") @db.Timestamptz(3)
 
   mensagens  LogMensagem[]
   /// O lancamento do caixa, quando a recepcao marcou "Recebi".

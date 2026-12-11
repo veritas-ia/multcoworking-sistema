@@ -12,6 +12,36 @@ export type ItemDoDemonstrativo = {
 
 export type LinhaExtra = { descricao: string; valor: string };
 
+/**
+ * O EMPÓRIO do período, somado pelo sistema.
+ *
+ * ELE FALTAVA NESTE TIPO até 11/12/2026, e a consequência era silenciosa: a
+ * tela somava horas + linhas digitadas e dizia um "Valor total" MENOR que o
+ * do PDF e o do documento salvo, que já incluíam o empório. Dois totais do
+ * mesmo documento na mão da mesma pessoa.
+ */
+export type LinhaDoEmporio = {
+  descricao: string;
+  itens: { produto: string; quantidade: number; valor: string }[];
+  valorCentavos: number;
+};
+
+/**
+ * UM CANCELAMENTO COBRADO no período (09/12/2026).
+ *
+ * Não é hora usada: soma no total, mas fica fora das horas e não consome a
+ * cota do plano — a pessoa não usou a sala.
+ */
+export type LinhaDeCancelamento = {
+  /** O dia da RESERVA cancelada, não o do cancelamento. */
+  dia: string;
+  sala: string;
+  inicio: string;
+  fim: string;
+  percentual: number;
+  valorCentavos: number;
+};
+
 export type Demonstrativo = {
   id: string | null;
   clienteId: string | null;
@@ -30,8 +60,13 @@ export type Demonstrativo = {
   itens: ItemDoDemonstrativo[];
   porSala: { sala: string; horas: number }[];
   horas: number;
+  /** Nulo quando não houve consumo no período. */
+  emporio: LinhaDoEmporio | null;
+  /** Vazio é o caso normal. */
+  cancelamentos: LinhaDeCancelamento[];
   linhasExtras: LinhaExtra[];
   valorDasHorasCentavos: number;
+  valorDosCancelamentosCentavos: number;
   valorDasLinhasCentavos: number;
   totalCalculadoCentavos: number;
   totalAjustado: string | null;

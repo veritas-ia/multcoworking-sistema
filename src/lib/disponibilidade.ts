@@ -9,6 +9,7 @@
  * (Fase 2). Este motor existe para nunca oferecer ao cliente um horario
  * que o banco recusaria.
  */
+import type { RegrasDeCancelamento } from "@/lib/cancelamento-cobrado";
 import { Prisma } from "@/generated/prisma/client";
 import { StatusReserva } from "@/generated/prisma/enums";
 import { prisma } from "@/lib/prisma";
@@ -98,6 +99,11 @@ export type Parametros = {
   janelaCancelamentoHoras: number;
   antecedenciaMinimaMinutos: number;
   antecedenciaMaximaDias: number;
+  /// Os dois numeros do cancelamento cobrado (regra de 09/12/2026). Vem na
+  /// mesma leitura porque quem cancela precisa dos tres de uma vez, e duas
+  /// idas ao banco para a mesma decisao abrem espaco para elas discordarem.
+  cancelamentoCobrancaIntegralHoras: number;
+  cancelamentoCobrancaParcialPercentual: number;
 };
 
 type Ocupacao = {
@@ -119,6 +125,8 @@ const CHAVES_OBRIGATORIAS = [
   "janelaCancelamentoHoras",
   "antecedenciaMinimaMinutos",
   "antecedenciaMaximaDias",
+  "cancelamentoCobrancaIntegralHoras",
+  "cancelamentoCobrancaParcialPercentual",
 ] as const;
 
 export async function carregarParametros(): Promise<Parametros> {
@@ -148,6 +156,25 @@ export async function carregarParametros(): Promise<Parametros> {
     janelaCancelamentoHoras: numero("janelaCancelamentoHoras"),
     antecedenciaMinimaMinutos: numero("antecedenciaMinimaMinutos"),
     antecedenciaMaximaDias: numero("antecedenciaMaximaDias"),
+    cancelamentoCobrancaIntegralHoras: numero("cancelamentoCobrancaIntegralHoras"),
+    cancelamentoCobrancaParcialPercentual: numero("cancelamentoCobrancaParcialPercentual"),
+  };
+}
+
+/**
+ * Os tres numeros do cancelamento cobrado, no formato que a conta espera.
+ *
+ * Mora aqui, junto da leitura dos parametros, e nao em cada porta que cancela:
+ * as tres (site, recepcao e serie) precisam dos MESMOS numeros, e tres leituras
+ * separadas sao como comecam tres contas que discordam.
+ */
+export async function regrasDoCancelamento(): Promise<RegrasDeCancelamento> {
+  const parametros = await carregarParametros();
+
+  return {
+    horasParaCancelarDeGraca: parametros.janelaCancelamentoHoras,
+    horasParaCobrancaIntegral: parametros.cancelamentoCobrancaIntegralHoras,
+    percentualParcial: parametros.cancelamentoCobrancaParcialPercentual,
   };
 }
 

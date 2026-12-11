@@ -103,12 +103,15 @@ describe("quem pode mexer", () => {
 });
 
 describe("leitura", () => {
-  it("devolve as dez mensagens com suas variaveis e a previa", async () => {
+  it("devolve as onze mensagens com suas variaveis e a previa", async () => {
     const corpo = await (
       await getTemplates(pedidoGet("/api/admin/templates", {}, { cookie }))
     ).json();
 
-    expect(corpo.templates).toHaveLength(10);
+    // ONZE desde o cancelamento cobrado (11/12/2026). O modelo do
+    // demonstrativo nao entra nesta lista: ele e editado na tela do controle
+    // de horas, onde a gestao esta olhando o documento.
+    expect(corpo.templates).toHaveLength(11);
 
     const lembrete = corpo.templates.find(
       (template: { chave: string }) => template.chave === "lembrete_13h",

@@ -64,6 +64,20 @@ export const TEMPLATES: readonly DefinicaoDeTemplate[] = [
     variaveis: ["nome", "sala", "data", "inicio", "fim"],
   },
   {
+    chave: ChaveTemplate.cancelamento_cobrado,
+    rotulo: "Cancelamento cobrado (dentro do prazo)",
+    // MODELO PROPRIO, e nao um pedaco a mais no texto de `reserva_cancelada`.
+    //
+    // Sao duas mensagens diferentes: uma diz "esta cancelada, tudo certo" e a
+    // outra diz "esta cancelada E voce precisa pagar tanto". Com um texto so,
+    // a equipe teria de escrever uma frase que serve para os dois casos — e
+    // quem cancelou com uma semana de antecedencia leria sobre cobranca.
+    //
+    // O {{pix}} vem de Configuracoes -> Mensagens, nao escrito aqui dentro,
+    // pela mesma razao do link do Google: a equipe cola uma vez.
+    variaveis: ["nome", "sala", "data", "inicio", "fim", "valor", "pix"],
+  },
+  {
     chave: ChaveTemplate.reserva_reagendada,
     rotulo: "Reserva remarcada",
     variaveis: ["nome", "sala", "data", "inicio", "fim", "valor"],
@@ -107,6 +121,9 @@ export const EXEMPLO_DA_PREVIA: Record<string, string> = {
   periodo: "15/09 a 30/11",
   quantidade: "17",
   extra: "30 minutos",
+  // A chave Pix de exemplo e um CNPJ de mentira com a formatacao certa: a
+  // equipe precisa ver se o numero cabe na frase que ela escreveu em volta.
+  pix: "12.345.678/0001-90",
   link: "https://coworking.exemplo/minhas-reservas",
   // A lista da confirmacao agrupada. Com tres linhas de proposito: a equipe
   // precisa ver como o bloco cresce antes de reescrever o texto em volta.
@@ -248,6 +265,78 @@ export async function salvarLinkDeAvaliacao(
   });
 
   return { ok: true, dados: { link: limpo } };
+}
+
+/**
+ * A CHAVE PIX DO COWORKING (o CNPJ), que vai na mensagem de cancelamento
+ * cobrado.
+ *
+ * Decisao do dono (09/12/2026): CNPJ COPIAVEL, e nao link de pagamento. Um
+ * link com o valor dentro exigiria conta de cobranca no banco — entrar em
+ * sistema de pagamento, que o MVP decidiu nao ter —, e o valor muda a cada
+ * cancelamento, entao um QR de valor fixo tambem nao serviria.
+ *
+ * Mora em Configuracao pelo mesmo motivo do link do Google: a equipe cola uma
+ * vez e nao precisa repetir se um dia reescrever o texto. VAZIO e um estado
+ * normal, e nao um erro: a mensagem simplesmente sai sem a chave, e o cliente
+ * pede o Pix na recepcao. Diferente da avaliacao, aqui a mensagem NAO pode
+ * deixar de ser enviada — o cliente tem de saber que foi cobrado.
+ */
+export const CHAVE_PIX = "chavePix";
+
+export async function lerChavePix(): Promise<string> {
+  const linha = await prisma.configuracao.findUnique({ where: { chave: CHAVE_PIX } });
+  return linha?.valor.trim() ?? "";
+}
+
+/**
+ * Vazio limpa a chave. Qualquer outra coisa e conferida so no tamanho e nos
+ * caracteres.
+ *
+ * NAO conferimos se e um CNPJ valido de proposito: chave Pix pode ser CNPJ,
+ * CPF, telefone, e-mail ou chave aleatoria, e recusar o formato errado faria o
+ * sistema impedir a equipe de colar uma chave que funciona. O que importa e
+ * nao deixar passar um texto gigante colado por engano.
+ */
+export function validarChavePix(chave: string): string | null {
+  const limpo = chave.trim();
+
+  if (limpo === "") {
+    return null;
+  }
+
+  if (limpo.length > 120) {
+    return "A chave está longa demais. Confira se não colou o texto inteiro do banco.";
+  }
+
+  if (limpo.includes("\n")) {
+    return "A chave Pix é uma linha só. Apague as quebras de linha.";
+  }
+
+  return null;
+}
+
+export async function salvarChavePix(chave: string): Promise<Resultado<{ chavePix: string }>> {
+  const erro = validarChavePix(chave);
+
+  if (erro) {
+    return { ok: false, falha: { codigo: "REGRA", motivo: erro } };
+  }
+
+  const limpo = chave.trim();
+
+  await prisma.configuracao.upsert({
+    where: { chave: CHAVE_PIX },
+    create: {
+      chave: CHAVE_PIX,
+      valor: limpo,
+      descricao:
+        "A chave Pix do coworking (o CNPJ), que vai na mensagem de cancelamento cobrado. Enquanto estiver vazia, a mensagem sai sem a chave.",
+    },
+    update: { valor: limpo },
+  });
+
+  return { ok: true, dados: { chavePix: limpo } };
 }
 
 export async function listarTemplates(): Promise<TemplateNaTela[]> {

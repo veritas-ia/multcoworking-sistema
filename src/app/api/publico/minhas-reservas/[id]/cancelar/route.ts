@@ -2,13 +2,12 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 
-import { ChaveTemplate } from "@/generated/prisma/enums";
 import { lerCorpo, respostaErro } from "@/lib/api";
+import { avisarDoCancelamento } from "@/lib/aviso-de-cancelamento";
 import { cancelarReserva } from "@/lib/minhas-reservas";
 import { telefoneDaSessao } from "@/lib/sessao-cliente";
-import { dataAmigavelDe, horaLocalDe } from "@/lib/tempo";
 import { confirmarCodigo } from "@/lib/verificacao";
-import { dispararMensagem } from "@/lib/whatsapp";
+import { acompanharEnvio } from "@/lib/whatsapp";
 
 import { statusDaFalha } from "../../falhas";
 
@@ -62,18 +61,16 @@ export async function POST(
     );
   }
 
-  dispararMensagem({
-    chave: ChaveTemplate.reserva_cancelada,
-    telefone,
-    reservaId: resultado.dados.id,
-    variaveis: {
-      nome: resultado.dados.nomeCliente,
-      sala: resultado.dados.sala,
-      data: dataAmigavelDe(resultado.dados.inicio),
-      inicio: horaLocalDe(resultado.dados.inicio),
-      fim: horaLocalDe(resultado.dados.fim),
-    },
-  });
+  acompanharEnvio(
+    avisarDoCancelamento({ ...resultado.dados, telefone }, resultado.dados.cobranca),
+  );
 
-  return NextResponse.json({ id: resultado.dados.id, status: "CANCELADA" });
+  // A TAXA VOLTA NA RESPOSTA, e a tela do cliente a mostra. Ele acabou de
+  // confirmar vendo o valor; receber a confirmacao sem ele faria parecer que a
+  // cobranca nao aconteceu, e so a mensagem no WhatsApp contaria a verdade.
+  return NextResponse.json({
+    id: resultado.dados.id,
+    status: "CANCELADA",
+    cobranca: resultado.dados.cobranca,
+  });
 }

@@ -127,7 +127,8 @@ export function Reagendamento({
             {reserva.fim}
           </strong>
           . O novo horário também precisa estar a mais de {janelaHoras} horas de
-          agora.
+          agora — remarcar não tem custo. Para uma data mais próxima, fale com
+          a recepção pelo WhatsApp.
         </p>
       </div>
 

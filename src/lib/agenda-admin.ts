@@ -19,9 +19,20 @@
 import { Prisma } from "@/generated/prisma/client";
 import { OrigemReserva, StatusReserva } from "@/generated/prisma/enums";
 import { registrarAcao, TipoDeAcao } from "@/lib/acoes";
+import {
+  cancelamentoNaTela,
+  cobrancaNaResposta,
+  contarCancelamento,
+  emCentavosDeReais,
+  linhaDaCobranca,
+  marcaDoCancelamento,
+  recusaDoInstanteDoPedido,
+  type CancelamentoNaTela,
+} from "@/lib/cancelamento-cobrado";
 import { garantirCliente, TelefoneDeOutroCliente } from "@/lib/clientes";
 import {
   calcularValor,
+  regrasDoCancelamento,
   validarReserva,
   type ResultadoValidacao,
 } from "@/lib/disponibilidade";
@@ -108,6 +119,15 @@ export type ReservaNaAgenda = {
   valor: string;
   /** Preenchido quando a reserva veio de uma serie recorrente. */
   recorrenciaId: string | null;
+  /**
+   * A COBRANCA do cancelamento, quando ha uma (09/12/2026).
+   *
+   * NULO em tudo que nao foi cancelado, no cancelamento feito com folga e nas
+   * reservas canceladas antes da regra. E este campo que a tela usa para
+   * decidir: cancelamento cobrado FICA EM VERMELHO na agenda, com a hora e o
+   * valor; o de graca SOME da vista, a pedido do dono.
+   */
+  cancelamento: CancelamentoNaTela | null;
 };
 
 export type BloqueioNaAgenda = {
@@ -169,6 +189,7 @@ export async function itensDaAgenda(entrada: {
         telefone: reserva.telefone,
         valor: reserva.valor.toFixed(2),
         recorrenciaId: reserva.recorrenciaId,
+        cancelamento: cancelamentoNaTela(reserva),
       }),
     ),
     ...bloqueios.map(
@@ -388,11 +409,27 @@ export type ReservaAfetada = {
   nomeCliente: string;
   telefone: string;
   valor: string;
+  /**
+   * A taxa deste cancelamento. Nulo = de graca, ou acao que nao e
+   * cancelamento (este tipo e usado por outras respostas tambem).
+   */
+  cobranca?: { percentual: number; valor: string; horasQueFaltavam: number } | null;
 };
 
 export async function cancelarComoAdmin(entrada: {
   reservaId: string;
   operador: Operador;
+  /**
+   * QUANDO O CLIENTE PEDIU o cancelamento (decisao do dono em 11/12/2026).
+   *
+   * Ausente = agora. A recepcao informa a hora da mensagem no WhatsApp porque
+   * o caso e semanal: a cliente pede as 10h de segunda para desmarcar a
+   * reserva de terca as 18h (faltavam 32h, sem cobranca) e a atendente so
+   * processa as 16h de terca. Carimbando a hora do SISTEMA, quem fez tudo
+   * certo pagaria 100%.
+   */
+  pedidoEm?: Date;
+  agora?: Date;
 }): Promise<Resultado<ReservaAfetada>> {
   const reserva = await prisma.reserva.findUnique({
     where: { id: entrada.reservaId },
@@ -416,14 +453,36 @@ export async function cancelarComoAdmin(entrada: {
     };
   }
 
-  const agora = new Date();
+  const agora = entrada.agora ?? new Date();
+  const pedidoEm = entrada.pedidoEm ?? agora;
 
-  // Nao ha checagem de 12h aqui: o CLAUDE.md diz que o admin cancela sempre.
+  const recusa = recusaDoInstanteDoPedido({
+    pedidoEm,
+    criadoEm: reserva.criadoEm,
+    agora,
+  });
+
+  if (recusa) {
+    return { ok: false, falha: { codigo: "REGRA", motivo: recusa.motivo } };
+  }
+
+  // A CONTA DA TAXA E A MESMA DO SITE, do mesmo modulo puro. A recepcao nao
+  // tem prazo para cancelar (o CLAUDE.md diz que o admin cancela sempre), mas
+  // o DINHEIRO nao depende de quem apertou o botao: quem desmarcou foi o
+  // cliente, e e o pedido dele que conta. Quando o coworking e que pediu para
+  // desmarcar, a equipe dispensa a cobranca — com motivo.
+  const conta = contarCancelamento({
+    inicio: reserva.inicio,
+    pedidoEm,
+    valorCentavos: emCentavosDeReais(reserva.valor.toFixed(2)),
+    regras: await regrasDoCancelamento(),
+  });
   await prisma.reserva.update({
     where: { id: reserva.id },
     data: {
       status: StatusReserva.CANCELADA,
       canceladoEm: agora,
+      ...marcaDoCancelamento(pedidoEm, conta),
       historicoAlteracoes: historicoCom(reserva.historicoAlteracoes, {
         em: agora.toISOString(),
         acao: "CANCELADA",
@@ -431,6 +490,7 @@ export async function cancelarComoAdmin(entrada: {
         quemId: entrada.operador.id,
         quemNome: entrada.operador.nome,
         de: momentoDe(reserva),
+        ...linhaDaCobranca(conta, pedidoEm),
       }),
     },
   });
@@ -445,6 +505,7 @@ export async function cancelarComoAdmin(entrada: {
       nomeCliente: reserva.nomeCliente,
       telefone: reserva.telefone,
       valor: reserva.valor.toFixed(2),
+      cobranca: cobrancaNaResposta(conta),
     },
   };
 }
@@ -936,6 +997,20 @@ export async function mudarStatusComoAdmin(entrada: {
         // Descancelar limpa a data do cancelamento: deixa-la preenchida faria
         // a reserva dizer que esta ativa E que foi cancelada em tal dia.
         canceladoEm: para === StatusReserva.CANCELADA ? reserva.canceladoEm : null,
+        // E LIMPA A TAXA DE CANCELAMENTO pela mesma razao, agora com dinheiro
+        // envolvido: deixada ali, a reserva ficaria ATIVA e com uma taxa de
+        // cancelamento a receber, e o demonstrativo cobraria a taxa de uma
+        // reserva que vai acontecer. A trava
+        // `reserva_cancelamento_so_se_cancelada` recusa isso no banco, entao
+        // esquecer esta linha nao passaria calado — daria erro na hora.
+        ...(para === StatusReserva.CANCELADA
+          ? {}
+          : {
+              cancelamentoPedidoEm: null,
+              cancelamentoPercentual: null,
+              cancelamentoValor: null,
+              cancelamentoDispensadoEm: null,
+            }),
         historicoAlteracoes: historicoCom(reserva.historicoAlteracoes, {
           em: agora.toISOString(),
           acao: "STATUS",
@@ -1080,4 +1155,151 @@ async function statusDepoisDaMudanca(
   // Volta como CONFIRMADA, e nao como estava antes: "REAGENDADA" significa
   // "alguem remarcou isto", e o cancelamento desfeito nao remarcou nada.
   return { ok: true, dados: StatusReserva.CONFIRMADA };
+}
+
+// -----------------------------------------------------------------------------
+// DISPENSAR A COBRANCA DE UM CANCELAMENTO (11/12/2026)
+// -----------------------------------------------------------------------------
+
+/**
+ * A equipe PERDOA a taxa de um cancelamento fora do prazo.
+ *
+ * PARA QUE SERVE, e so para isso: a hora esta CERTA e o coworking decide nao
+ * cobrar. O ar quebrou e foi o coworking que pediu para desmarcar; e cortesia
+ * a um mensalista antigo. Com motivo obrigatorio e registro no Historico de
+ * acoes, igual a exclusao de reserva.
+ *
+ * O QUE ISTO *NAO* E, e a diferenca importa: nao serve para consertar a HORA.
+ * Quando a cliente pediu as 10h de segunda e a atendente so lancou as 16h de
+ * terca, ela nunca devia nada — e o jeito certo e informar a hora do pedido no
+ * proprio cancelamento (`pedidoEm`). Tratar esse caso como dispensa faria o
+ * historico dizer "a equipe perdoou essa cliente" quando a verdade e que a
+ * cobranca nunca existiu, e o relatorio passaria a parecer que o coworking
+ * perdoa muita gente.
+ *
+ * O VALOR FICA GRAVADO. Dispensar nao apaga a taxa: marca a data da dispensa.
+ * Apagando o valor, ninguem saberia depois de quanto era a cobranca perdoada —
+ * e a trava do banco exige que a dispensa aponte para uma cobranca que existe.
+ */
+type ReservaComSala = Prisma.ReservaGetPayload<{
+  include: { sala: { select: { nome: true } } };
+}>;
+
+/** As tres recusas da dispensa, separadas so por tamanho de funcao. */
+async function cobrancaDispensavel(
+  reservaId: string,
+  motivo: string,
+): Promise<Resultado<{ reserva: ReservaComSala; valorDispensado: string }>> {
+  if (motivo.length < 3) {
+    return {
+      ok: false,
+      falha: {
+        codigo: "REGRA",
+        motivo:
+          "Escreva o motivo da dispensa. Daqui a seis meses ninguém vai lembrar por que esta cobrança foi perdoada.",
+      },
+    };
+  }
+
+  const reserva = await prisma.reserva.findUnique({
+    where: { id: reservaId },
+    include: { sala: { select: { nome: true } } },
+  });
+
+  if (!reserva) {
+    return { ok: false, falha: { codigo: "NAO_ENCONTRADA", motivo: "Reserva não encontrada." } };
+  }
+
+  if (reserva.cancelamentoValor === null) {
+    return {
+      ok: false,
+      falha: {
+        codigo: "REGRA",
+        motivo: "Esta reserva não tem cobrança de cancelamento para dispensar.",
+      },
+    };
+  }
+
+  if (reserva.cancelamentoDispensadoEm !== null) {
+    return { ok: false, falha: { codigo: "REGRA", motivo: "Esta cobrança já foi dispensada." } };
+  }
+
+  return {
+    ok: true,
+    dados: { reserva, valorDispensado: reserva.cancelamentoValor.toFixed(2) },
+  };
+}
+
+/** A gravacao da dispensa: a reserva e a evidencia, na MESMA transacao. */
+async function gravarDispensa(
+  tx: Prisma.TransactionClient,
+  dados: {
+    reserva: ReservaComSala;
+    valorDispensado: string;
+    motivo: string;
+    agora: Date;
+    operador: Operador;
+  },
+): Promise<void> {
+  const { reserva, valorDispensado, motivo, agora, operador } = dados;
+
+  await tx.reserva.update({
+    where: { id: reserva.id },
+    data: {
+      cancelamentoDispensadoEm: agora,
+      historicoAlteracoes: historicoCom(reserva.historicoAlteracoes, {
+        em: agora.toISOString(),
+        acao: "COBRANCA_DISPENSADA",
+        por: "ADMIN",
+        quemId: operador.id,
+        quemNome: operador.nome,
+        dispensa: { valor: valorDispensado, motivo },
+      }),
+    },
+  });
+
+  // No historico GERAL tambem: dinheiro que o coworking decidiu nao receber e
+  // decisao que alguem vai querer conferir depois, sem abrir reserva a reserva.
+  await registrarAcao(tx, {
+    tipo: TipoDeAcao.COBRANCA_CANCELAMENTO_DISPENSADA,
+    resumo:
+      `Cobrança de cancelamento dispensada (R$ ${valorDispensado}) — ` +
+      `${reserva.nomeCliente}, ${reserva.sala.nome}, ${porExtenso(reserva)}`,
+    dados: {
+      ...(retratoDaReserva(reserva) as object),
+      cancelamentoValor: valorDispensado,
+      cancelamentoPercentual: reserva.cancelamentoPercentual,
+    },
+    usuario: operador,
+    motivo,
+  });
+}
+
+export async function dispensarCobrancaDeCancelamento(entrada: {
+  reservaId: string;
+  motivo: string;
+  operador: Operador;
+  agora?: Date;
+}): Promise<Resultado<{ id: string; valorDispensado: string }>> {
+  const motivo = entrada.motivo.trim();
+  const conferencia = await cobrancaDispensavel(entrada.reservaId, motivo);
+
+  if (!conferencia.ok) {
+    return conferencia;
+  }
+
+  const { reserva, valorDispensado } = conferencia.dados;
+  const agora = entrada.agora ?? new Date();
+
+  await prisma.$transaction((tx) =>
+    gravarDispensa(tx, {
+      reserva,
+      valorDispensado,
+      motivo,
+      agora,
+      operador: entrada.operador,
+    }),
+  );
+
+  return { ok: true, dados: { id: reserva.id, valorDispensado } };
 }

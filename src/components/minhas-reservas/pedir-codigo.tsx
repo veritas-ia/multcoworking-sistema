@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 
 import { Botao } from "@/components/ui/botao";
 import { Campo } from "@/components/ui/campo";
@@ -20,6 +21,7 @@ const ESPERA_PARA_REENVIAR = 60;
 export function PedirCodigo({
   titulo,
   descricao,
+  aviso,
   rotuloDoBotao,
   telefoneMascarado,
   enviando,
@@ -29,6 +31,14 @@ export function PedirCodigo({
 }: {
   titulo: string;
   descricao: string;
+  /**
+   * Aviso em destaque, ACIMA do campo do codigo.
+   *
+   * Existe para o cancelamento cobrado: o preco tem de estar na frente da
+   * pessoa antes de ela confirmar, e nao depois. Embaixo do campo, ela
+   * digitaria o codigo sem ler.
+   */
+  aviso?: ReactNode;
   rotuloDoBotao: string;
   telefoneMascarado: string | null;
   enviando: boolean;
@@ -96,6 +106,8 @@ export function PedirCodigo({
           {telefoneMascarado ? ` para ${telefoneMascarado}` : ""}.
         </p>
       </div>
+
+      {aviso}
 
       <Campo
         etiqueta="Código de 6 dígitos"

@@ -124,55 +124,15 @@ export function VisaoDiaria({
             {salas.map((sala, coluna) =>
               itens
                 .filter((item) => item.salaId === sala.id)
-                .map((item) => {
-                  const linhaInicial =
-                    (minutosDaHora(item.inicio) - minutosDaHora(inicioDaFaixa)) / 30;
-                  const linhas = Math.max(
-                    1,
-                    (minutosDaHora(item.fim) - minutosDaHora(item.inicio)) / 30,
-                  );
-                  const estilo = estiloDoItem(item.tipo, item.status);
-                  const fundo = fundoDaSala(item.tipo, item.status, item.cor);
-
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => aoAbrirItem(item)}
-                      style={{
-                        gridColumn: coluna + 2,
-                        gridRow: `${Math.floor(linhaInicial) + 1} / span ${linhas}`,
-                        // A cor da SALA. Vem depois das posicoes de proposito:
-                        // e ela que vence a cor de fundo vinda das classes.
-                        ...fundo,
-                      }}
-                      className={cn(
-                        "m-0.5 flex flex-col items-start gap-0.5 overflow-hidden rounded-md border p-1.5 text-left text-xs",
-                        "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-black",
-                        "hover:brightness-95",
-                        estilo.caixa,
-                      )}
-                    >
-                      <span className="font-semibold tabular-nums">
-                        {item.inicio}–{item.fim}
-                      </span>
-                      <span className="flex w-full items-center gap-1 truncate">
-                        {item.recorrenciaId ? (
-                          // Simbolo de repeticao: diz que esta reserva faz parte
-                          // de uma serie, sem depender so de cor.
-                          <span aria-label="parte de uma série" title="parte de uma série">
-                            ⟳
-                          </span>
-                        ) : null}
-                        <span className="truncate">
-                          {item.tipo === "BLOQUEIO"
-                            ? (item.motivo ?? "Bloqueio")
-                            : item.nomeCliente}
-                        </span>
-                      </span>
-                    </button>
-                  );
-                }),
+                .map((item) => (
+                  <BlocoDoItem
+                    key={item.id}
+                    item={item}
+                    coluna={coluna}
+                    inicioDaFaixa={inicioDaFaixa}
+                    aoAbrir={aoAbrirItem}
+                  />
+                )),
             )}
           </div>
         </div>
@@ -182,6 +142,81 @@ export function VisaoDiaria({
         <AvisoVazio>Nenhuma reserva neste dia.</AvisoVazio>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * Um compromisso na grade do dia: reserva ou bloqueio.
+ *
+ * A cor da SALA entra no `style` DEPOIS das posicoes, de proposito: e ela que
+ * vence a cor de fundo vinda das classes. E o simbolo de repeticao diz que a
+ * reserva faz parte de uma serie, sem depender so de cor.
+ */
+function BlocoDoItem({
+  item,
+  coluna,
+  inicioDaFaixa,
+  aoAbrir,
+}: {
+  item: ItemDaAgenda;
+  coluna: number;
+  inicioDaFaixa: string;
+  aoAbrir: (item: ItemDaAgenda) => void;
+}) {
+  const linhaInicial = (minutosDaHora(item.inicio) - minutosDaHora(inicioDaFaixa)) / 30;
+  const linhas = Math.max(1, (minutosDaHora(item.fim) - minutosDaHora(item.inicio)) / 30);
+  const estilo = estiloDoItem(item.tipo, item.status, item.cancelamento);
+
+  return (
+    <button
+      type="button"
+      onClick={() => aoAbrir(item)}
+      style={{
+        gridColumn: coluna + 2,
+        gridRow: `${Math.floor(linhaInicial) + 1} / span ${linhas}`,
+        ...fundoDaSala(item.tipo, item.status, item.cor),
+      }}
+      className={cn(
+        "m-0.5 flex flex-col items-start gap-0.5 overflow-hidden rounded-md border p-1.5 text-left text-xs",
+        "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-black",
+        "hover:brightness-95",
+        estilo.caixa,
+      )}
+    >
+      <span className="font-semibold tabular-nums">
+        {item.inicio}–{item.fim}
+      </span>
+      <span className="flex w-full items-center gap-1 truncate">
+        {item.recorrenciaId ? (
+          <span aria-label="parte de uma série" title="parte de uma série">
+            ⟳
+          </span>
+        ) : null}
+        <span className="truncate">
+          {item.tipo === "BLOQUEIO" ? (item.motivo ?? "Bloqueio") : item.nomeCliente}
+        </span>
+      </span>
+      <ContaDoBloco item={item} />
+    </button>
+  );
+}
+
+/**
+ * A CONTA DO CANCELAMENTO, pronta, dentro do bloco.
+ *
+ * O dono pediu a hora "para a gente poder fazer a conta"; como o sistema ja
+ * sabe o valor e a hora, ele faz a conta e escreve o resultado. A frase vem
+ * do SERVIDOR.
+ */
+function ContaDoBloco({ item }: { item: ItemDaAgenda }) {
+  if (!item.cancelamento) {
+    return null;
+  }
+
+  return (
+    <span className="w-full text-[11px] leading-tight font-medium">
+      {item.cancelamento.resumo}
+    </span>
   );
 }
 
