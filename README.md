@@ -101,14 +101,19 @@ O cliente entra em `http://localhost:3000/minhas-reservas` (tem link no topo da
 tela de reserva e na confirmacao). Se ainda nao tiver sessao, ele confirma o
 telefone pelo WhatsApp — a mesma tela da Fase 5.
 
-La ele ve as proximas reservas e o historico, e pode **remarcar** ou **cancelar**
-enquanto faltarem mais de 12 horas para o inicio. Passou disso, os botoes ficam
-travados com a explicacao e a orientacao de falar com a recepcao.
+La ele ve as proximas reservas e o historico.
+
+- **Remarcar** vale enquanto faltarem mais de **24 horas**. Dentro disso o botao
+  nem aparece, e a tela explica que a remarcacao e pela recepcao.
+- **Cancelar** vale A QUALQUER HORA, mas **pode ser cobrado**: nada com mais de
+  24h de antecedencia, 50% do valor dentro de 24h e 100% dentro de 12h. O valor
+  aparece na tela ANTES de o cliente confirmar, e ele recebe o valor e a chave
+  Pix no WhatsApp. Os tres numeros sao editaveis em Configuracoes -> Parametros.
 
 **Cancelar e remarcar sempre pedem um codigo novo do WhatsApp**, mesmo com a
 sessao de 30 dias valida. E decisao do CLAUDE.md: sao acoes que nao tem volta.
 
-### Testar as duas situacoes (mais de 12h e menos de 12h)
+### Testar as duas situacoes (com folga e dentro da janela)
 
 ```bash
 npm run reservas-de-teste -- "(11) 91234-5678"
@@ -116,11 +121,13 @@ npm run reservas-de-teste -- "(11) 91234-5678"
 
 O comando cria duas reservas para esse telefone:
 
-- uma daqui a alguns dias — **mais de 12h**, com os botoes liberados;
-- outra ainda hoje — **menos de 12h**, com os botoes travados.
+- uma daqui a alguns dias — **mais de 24h**, com os botoes liberados e o
+  cancelamento de graca;
+- outra ainda hoje — **dentro da janela**, sem o botao de remarcar e com o preco
+  do cancelamento na tela.
 
 Ele respeita o horario de funcionamento e nao encosta em horario ja ocupado.
-Se voce rodar num dia fechado ou muito tarde, ele avisa que a de "menos de 12h"
+Se voce rodar num dia fechado ou muito tarde, ele avisa que a de "dentro da janela"
 nao coube e explica por que.
 
 Depois e so abrir `/minhas-reservas`, confirmar aquele telefone e comparar os

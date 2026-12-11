@@ -34,12 +34,14 @@ Substitui agenda física. Usada por clientes (área pública) e pela equipe (pai
   fechados e informa quantos pulou: uma série de meses não pode criar reservas em
   feriados e domingos sozinha.
 - Proibido sobrepor reservas na mesma sala. Trava no banco, não só na aplicação.
-- Cliente pode cancelar/reagendar apenas com mais de 12h de antecedência.
-  **MUDA quando a cobrança por cancelamento for construída** (regra aprovada em
-  09/12/2026): o cliente passa a cancelar a qualquer hora, pagando 50% dentro de 24h e
-  100% dentro de 12h, e deixa de remarcar sozinho dentro de 24h. Ver "Cancelamento
-  cobrado". Até lá, vale o que está escrito nesta linha.
-- Admin pode cancelar/reagendar sempre, inclusive dentro das 12h.
+- **Cliente cancela A QUALQUER HORA, pagando** (regra aprovada em 09/12/2026, construída
+  na `previa` em 11/12/2026): nada com mais de 24h de antecedência, 50% dentro de 24h,
+  100% dentro de 12h. **REMARCAR sozinho continua preso ao prazo de 24h** — dentro dele a
+  saída é cancelar pagando e marcar outra data, e a reserva nova NÃO abate a taxa. Ver
+  "Cancelamento cobrado". *Isto substitui a regra antiga de "só cancela com mais de 12h";
+  no sistema OFICIAL ainda vale a antiga, até este trabalho sair da prévia.*
+- Admin pode cancelar/reagendar sempre, sem prazo nenhum, e a recepção remarcando dentro
+  das 24h não gera cobrança — é a porta humana, para quando o problema é do coworking.
 - Status: CONFIRMADA, REAGENDADA, CANCELADA, CONCLUIDA.
 - Preço por hora configurável por sala; cálculo proporcional em blocos de 30 min.
 - Sem pagamento online no MVP.
@@ -119,7 +121,7 @@ Substitui agenda física. Usada por clientes (área pública) e pela equipe (pai
 - Preço é informativo no MVP ("valor estimado"), sem pagamento online. O valor fica congelado na reserva no momento da criação; aumento futuro de preço não altera reservas antigas.
 - Lembrete cujo horário já passou no momento da criação não é enviado; fica registrado como "não aplicável".
 - Ao reagendar, os campos de lembrete são zerados e os lembretes valem para o novo horário. A regra "uma vez só" passa a valer por horário agendado, não por reserva na vida toda.
-- Dez templates de mensagem editáveis no painel: código de verificação, reserva confirmada, série confirmada, reserva cancelada, reserva reagendada, lembrete 13h, lembrete 3h e convite para avaliar. Variáveis permitidas: {{nome}}, {{sala}}, {{data}}, {{inicio}}, {{fim}}, {{valor}}, {{codigo}} e, só na série, {{dias}}, {{periodo}} e {{quantidade}}, e só nos lembretes e no convite para avaliar, {{link}} — que nos lembretes é a área "Minhas reservas" e no convite é o Google. O texto de cancelamento não distingue se foi o cliente ou a equipe que cancelou.
+- Dez templates de mensagem editáveis no painel: código de verificação, reserva confirmada, série confirmada, reserva cancelada, reserva reagendada, lembrete 13h, lembrete 3h e convite para avaliar. Variáveis permitidas: {{nome}}, {{sala}}, {{data}}, {{inicio}}, {{fim}}, {{valor}}, {{codigo}} e, só na série, {{dias}}, {{periodo}} e {{quantidade}}, e só nos lembretes e no convite para avaliar, {{link}} — que nos lembretes é a área "Minhas reservas" e no convite é o Google. O texto de cancelamento não distingue se foi o cliente ou a equipe que cancelou — mas DISTINGUE se houve cobrança: o cancelamento cobrado tem modelo próprio, com {{valor}} e {{pix}} (desde 11/12/2026, na prévia). Hoje são doze modelos.
 - Criar uma série recorrente manda UMA mensagem só, resumindo a série (sala, dias da
   semana, horário, período e quantas datas) — não uma por ocorrência. Uma série de dois
   meses mandaria ~17 mensagens seguidas, que parece defeito para o cliente e arrisca o
@@ -2856,41 +2858,192 @@ Cancelar uma série inteira de 17 datas não gera 17 taxas: as outras 16 estão 
 próxima cai dentro da janela. É o resultado certo e sai de graça do desenho — fica escrito
 para ninguém "consertar" depois.
 
-#### AINDA EM ABERTO, e o dono vai decidir (09/12/2026)
-**O que fazer quando o número automático fica errado ou injusto.** São dois problemas
-diferentes, e juntá-los num botão só seria errado:
-1. **a hora está errada** — e isto vai acontecer toda semana. A cliente manda mensagem às 10h
-   de segunda pedindo para cancelar a reserva de terça às 18h (faltavam 32h, sem cobrança), e
-   a recepcionista só vê e cancela no sistema às 16h de terça. O sistema grava a hora em que
-   **ele** foi mexido, não a hora em que **a cliente pediu**, e cobraria 100% de quem fez tudo
-   certo. A saída proposta não é dispensar, é **a recepção informar quando o cliente pediu** —
-   ela já vai olhar o WhatsApp de qualquer forma (*"eu tenho que entrar no WhatsApp para ver
-   que horas a pessoa mandou mensagem"*). O dado fica **certo**, em vez de remendado;
-2. **a hora está certa, mas o coworking decide não cobrar** — o ar quebrou e foi o coworking
-   que pediu para desmarcar, ou é cortesia a um mensalista antigo. Aí é **"dispensar esta
-   cobrança", com motivo obrigatório** e registro no Histórico de ações, igual à exclusão de
-   reserva.
+#### A HORA DO PEDIDO: decidida em 11/12/2026, e NÃO é a hora do sistema
 
-Tratar o caso 1 como dispensa faria o histórico dizer "a equipe perdoou essa cliente" quando
-a verdade é que **ela nunca devia nada** — e o relatório passaria a parecer que o coworking
-perdoa muita gente, quando só estava consertando a própria digitação.
+> Isto fecha o **caso 1** do "ainda em aberto" de 09/12. O caso 2 (dispensar) está
+> construído, mas a última palavra escrita do Luã sobre ele foi *"ainda deixa pendente"* —
+> está na prévia para o dono olhar e confirmar, e nada impede tirá-lo.
 
-**Consequência de construir antes dessa decisão:** até ela existir, cancelamento registrado
-com atraso cobra errado, e a equipe **vê** o erro na agenda mas não tem como consertar. Por
-isso isto nasce na **prévia**, e só vai ao oficial depois que o dono olhar e decidir.
+**O problema, que ia acontecer toda semana:** a cliente manda mensagem às 10h de segunda
+pedindo para desmarcar a reserva de terça às 18h (faltavam 32h, sem cobrança), e a
+recepcionista só vê e cancela no sistema às 16h de terça. Carimbando a hora em que **o
+sistema** foi mexido, o sistema cobraria **100% de quem fez tudo certo**.
 
-#### O plano, em cinco partes
-- **A — a conta e a marcação.** Coluna na reserva com o valor cobrado **congelado** no
-  instante do cancelamento (em centavos, calculado no servidor — a rota não aceita valor).
-  Status continua CANCELADA: inventar status novo mexeria na agenda, nos relatórios e nas
-  travas todas. Os três números (24h, 12h, 50%) editáveis em Configurações → Parâmetros.
-- **B — a agenda.** O que está acima: o de graça sai da vista, o cobrado fica em vermelho com
-  hora, horas que faltavam e valor.
-- **C — a tela do cliente.** Cancelar liberado a qualquer hora, com o valor na frente **antes**
-  de confirmar; "Remarcar" escondido dentro de 24h, explicando que é pela recepção.
-- **D — o dinheiro aparecendo** (demonstrativo, "Recebi no balcão", faturamento).
-- **E — as mensagens.** Modelo próprio de cancelamento cobrado, com valor e chave Pix, e a
-  política de cancelamento reescrita com as duas faixas.
+**A decisão (palavra do dono, por áudio):** *"seria interessante ter uma configuração manual
+em que a própria atendente coloca qual o horário em que a cliente pediu a solicitação de
+cancelamento. O sistema calcula sozinho ali e fala assim: 'foi 12 horas antes, foi 24 horas
+antes, foi mais do que 24 horas'."*
+
+- **A atendente informa UM dado: quando o cliente pediu.** Ela já vai abrir o WhatsApp de
+  qualquer forma — foi ela mesma quem disse *"eu tenho que entrar no WhatsApp para ver que
+  horas a pessoa mandou mensagem"*. **Quem faz a conta é o sistema**, e a faixa aparece na
+  tela antes de confirmar. Nenhum total é digitado, mesma regra da casa desde os R$ 70
+  cobrados a mais na planilha da Toca.
+- **O campo vem VAZIO, e vazio significa "agora"** — que é o caso do cliente cancelando pelo
+  site. Só a recepção informa hora, e só quando ela é diferente.
+- **É o relógio de SÃO PAULO** (`"2026-12-11T10:30"`), nunca um instante universal: a
+  recepção digita a hora que leu no WhatsApp e quem converte é o servidor. Lido no navegador,
+  um tablet configurado em outro fuso gravaria outra hora e a cobrança sairia de **outra
+  faixa**, sem erro aparecer em lugar nenhum. A rota **recusa** data com fuso dentro — é essa
+  recusa que impede alguém de voltar a aceitar um instante ISO.
+- **Duas recusas, as duas sobre dado impossível:** hora no **futuro** (ninguém pediu ainda) e
+  hora **anterior à criação da reserva** (não se pede o cancelamento de algo que não foi
+  marcado). Sem a segunda, um erro de digitação no ano viraria uma antecedência gigante e a
+  cobrança **desapareceria**, calada.
+- **O dado fica CERTO, em vez de remendado.** Tratar este caso como "dispensa" faria o
+  histórico dizer *"a equipe perdoou essa cliente"* quando a verdade é que **ela nunca devia
+  nada** — e o relatório passaria a parecer que o coworking perdoa muita gente.
+
+**A IDEIA DO INSTAGRAM FOI LEVANTADA E RECUSADA PELO PRÓPRIO DONO**, e fica registrada para
+ninguém propor de novo: ler as mensagens do Instagram em tempo real e detectar o pedido de
+cancelamento sozinho. Palavra dele: *"o problema é que a interpretação pode ser um perigo,
+porque o sistema pode interpretar errado e, por mais que ela tenha pedido cancelamento, o
+contexto todo da conversa dá a entender que não"*. Um pedido lido errado viraria cobrança
+errada **que ninguém revisa**, e o estrago é no bolso do cliente.
+
+#### "Dispensar esta cobrança" — construído, confirmação do dono pendente
+- Para o outro caso, que é diferente: a hora está certa e **o coworking decide não cobrar** —
+  o ar quebrou e fomos nós que pedimos para desmarcar, ou é cortesia a um mensalista antigo.
+- **Motivo obrigatório** e registro no **Histórico de ações**
+  (`COBRANCA_CANCELAMENTO_DISPENSADA`), igual à exclusão de reserva: daqui a seis meses
+  ninguém lembra por que aquela taxa foi perdoada.
+- **O VALOR NÃO É APAGADO**, só marcado como dispensado (`cancelamentoDispensadoEm`). Apagar
+  faria o histórico dizer que nunca houve cobrança — e a tela não teria como mostrar **quanto**
+  foi perdoado. A reserva continua aparecendo na agenda, em cinza tracejado.
+- **Dispensa não se desfaz nem se repete:** a segunda tentativa é recusada, e reserva sem taxa
+  também é. O banco tem a trava (`reserva_dispensa_exige_cobranca`): dispensa sem cobrança
+  faria a equipe procurar um valor perdoado que nunca existiu.
+
+### Cancelamento cobrado — CONSTRUÍDO na prévia em 11/12/2026
+
+> As cinco partes, numa sentada, com autorização do dono para não parar entre elas:
+> *"faz um, testa, já faz o outro logo em seguida. Não precisa ficar me pedindo."*
+> **Está na `previa`. Não vai ao oficial antes de o dono olhar** — ver a ressalva da dispensa.
+
+#### Parte A — a conta e a marcação
+- `src/lib/cancelamento-cobrado.ts` é **módulo puro, sem banco**, e é a ÚNICA conta: o site, a
+  recepção, a série e a tela usam ela. A tela roda a mesma função enquanto a recepcionista
+  digita a hora, e por isso o servidor manda os **ingredientes** (início, valor congelado e os
+  três números), nunca um valor pronto — duas contas do mesmo número é como começam dois
+  valores que discordam.
+- **Quatro colunas nulas na reserva**, e as quatro nascem vazias: a regra **não retroage**, e
+  as 43 canceladas de antes ficam como estão.
+- **Três travas no banco**, cada uma por um motivo: percentual e valor **andam juntos** (um
+  sozinho é meia cobrança, que a tela não sabe mostrar); dispensa **exige** cobrança; e
+  **cobrança só existe em reserva CANCELADA** — sem essa, o "Desfazer cancelamento" deixaria
+  uma reserva ATIVA com taxa pendurada, e o demonstrativo cobraria a taxa de uma reserva que
+  vai acontecer.
+- **A janela de 12h virou 24h no MESMO parâmetro** (`janelaCancelamentoHoras`), e isso é
+  deliberado: é o mesmo número que diz até quando o cliente **remarca** sozinho. Fossem dois,
+  a equipe poderia configurar uma janela em que cancelar custa 50% e remarcar continua de
+  graça — e quem quisesse escapar da taxa remarcaria para longe e cancelaria depois com folga,
+  **pagando zero**. Há teste.
+- **As fronteiras caem do lado da cobrança:** 24h **em ponto** já cobra 50%, 12h em ponto já
+  cobra 100%. Errar o sinal de uma dessas comparações não dá erro nenhum — o cliente descobre
+  no extrato dele. Há teste nos quatro lados (24h, 24h01, 12h, 12h01).
+- **Em centavos:** 50% de R$ 33,33 dá R$ 16,67, nunca R$ 16,665.
+- **A antecedência negativa é guardada com o sinal:** quem avisa duas horas DEPOIS do início
+  existe, e esconder o sinal faria a tela dizer "faltavam 0 h".
+
+#### Parte B — a agenda
+- **O de graça SOME; o cobrado FICA EM VERMELHO**, com a hora do cancelamento, quantas horas
+  faltavam e o valor já calculado (*"cancelada faltando 11 h · cobrar R$ 20,00 (50%)"*). É o
+  pedido do dono, com o exemplo dele.
+- **A frase vem PRONTA DO SERVIDOR.** Refazer a conta no navegador poria a regra de fuso em
+  dois lugares, e o navegador do operador pode estar em outro.
+- **O cobrado NÃO tem o nome riscado.** O risco significa "isto não conta mais" — e aqui
+  conta: há dinheiro a receber. O dispensado é cinza tracejado.
+- **Uma chavinha "mostrar canceladas sem cobrança"** traz de volta o que sumiu. Sem ela a
+  equipe perderia o **"Desfazer cancelamento"**, que só existe clicando no bloco, e um
+  cancelamento feito por engano ficaria sem volta.
+- **O horário continua livre** para outro cliente, nos dois casos — o dono confirmou que isso
+  já funcionava e *"não está tendo problema"*.
+
+#### Parte C — a tela do cliente
+- **Cancelar liberado a qualquer hora, com o valor NA FRENTE antes de confirmar**, e de novo
+  na tela do código: ele pede um código novo do WhatsApp para cancelar, e é ali que a última
+  chance de desistir acontece.
+- **"Remarcar" DESAPARECE dentro de 24h** (em vez de aparecer desabilitado), e a tela explica
+  que dentro desse prazo é pela recepção. É o que sustenta a taxa: deixando remarcar, o
+  cliente jogaria a reserva para a semana seguinte e cancelaria depois de graça.
+- **A mensagem diz, por escrito, que uma reserva nova NÃO substitui a taxa** — palavra do
+  dono: *"não vai zerar ela, não vai isentar ela da reserva cancelada, em nenhuma hipótese"*.
+  **Não existe crédito nem abatimento**, e isso está escrito porque "aproveitar o valor na
+  próxima" é exatamente o que alguém acrescentaria depois achando que é gentileza.
+- **A política de cancelamento do site saiu do código.** O texto é editável e tem três
+  variáveis (`{{horas}}`, `{{horasIntegral}}`, `{{percentual}}`), trocadas numa **única
+  passada**. Em três `replace` seguidos, o de `{{horas}}` passaria primeiro e
+  `{{horasIntegral}}` nunca mais seria encontrado — o site mostraria "24Integral" no meio da
+  frase, sem erro nenhum aparecer.
+
+#### Parte D — onde o dinheiro aparece
+- **No demonstrativo, linha própria**, com o dia da reserva e a porcentagem. **Não vira hora
+  usada e não come a cota do plano** — a pessoa não usou a sala, e deixar a taxa consumir a
+  cota tiraria dela uma hora que ela ainda pode marcar.
+- **Congela na emissão**, como o resto do documento: dispensar a taxa depois **não muda** o
+  que o cliente recebeu. Há teste.
+- **"Recebi no balcão" passou a aceitar a cancelada — PELO VALOR DA TAXA.** Cobrar o valor
+  cheio seria cobrar a sala que a pessoa não usou. Continua recusando o cancelamento de graça
+  e o **dispensado**, com mensagens diferentes: "dispensada" e "não há cobrança" levam a equipe
+  a lugares diferentes.
+- **O aviso de diferença da agenda compara o caixa com a TAXA**, não com o valor da reserva.
+  Era o erro mais fácil de cometer aqui: uma taxa de 50% paga corretamente apareceria como
+  "falta metade", e a recepção cobraria **duas vezes** a mesma cliente. Há teste.
+- **Entra no faturamento do cliente e da empresa; as horas continuam fora.** É dinheiro de
+  verdade, e "hora desmarcada não é hora usada" segue valendo — por isso a tela mostra
+  **0 h e R$ 20,00** sem se contradizer.
+
+#### Parte E — as mensagens
+- **Modelo próprio** (`cancelamento_cobrado`, o décimo segundo), com `{{valor}}` e `{{pix}}`.
+  São duas mensagens diferentes de propósito: uma diz "está cancelada, tudo certo" e a outra
+  diz "está cancelada **e** você precisa pagar tanto". Com um texto só, quem cancelou com uma
+  semana de antecedência leria sobre cobrança.
+- **A escolha de qual texto sai mora num lugar só** (`src/lib/aviso-de-cancelamento.ts`), e as
+  três portas que cancelam usam ela. Escrita em cada rota, bastaria uma esquecer o caso cobrado
+  para o cliente ser cobrado e receber a mensagem dizendo que estava tudo certo — e **ninguém
+  do coworking veria**, porque a mensagem vai para o telefone dele.
+- **O valor da mensagem é o COBRADO**, nunca o da reserva: na faixa de 50% são números
+  diferentes, e mandar o cheio cobraria o dobro.
+- **A chave Pix é lida pelo próprio módulo**, e não recebida de quem chama — mesmo motivo de o
+  valor não vir da tela. Uma rota que esquecesse de passar a chave mandaria a mensagem com o
+  Pix em branco.
+- **Chave VAZIA é estado normal:** a mensagem **sai de todo jeito** (diferente do convite de
+  avaliação, que simplesmente não é enviado) e o cliente pede o Pix na recepção. O que não pode
+  é ele receber `{{pix}}` escrito no meio da frase — há teste.
+- **O modelo entra pela MIGRAÇÃO, não pelo seed:** o deploy roda `migrate deploy` e não roda o
+  seed. Modelo só no seed nunca chegaria em produção, e o cliente seria cobrado **sem receber
+  aviso nenhum**. O valor de enum novo foi em migração separada, como sempre.
+- **Não se valida o formato da chave** de propósito: chave Pix pode ser CNPJ, CPF, telefone,
+  e-mail ou aleatória. Recusar o formato faria o sistema impedir uma chave que funciona. O que
+  é recusado é texto gigante colado por engano.
+
+#### O defeito que o teste da Parte E encontrou, e que não era do cancelamento
+`aguardarEnviosPendentes` só conhecia envios já disparados. O aviso novo **lê a chave Pix no
+banco antes** de montar a mensagem, e nesse intervalo a fila aparecia **vazia**: o desligamento
+ordenado do servidor cortaria a mensagem antes de ela existir, e o teste viu "nenhuma mensagem
+enviada" sem haver defeito no cancelamento. Agora há `acompanharEnvio`, que registra o
+**preparo**, e a espera olha as duas filas em laço — um preparo que termina acrescenta um envio
+novo, então esvaziar a primeira não significa que acabou.
+
+#### Dois achados de fora do escopo, consertados no caminho
+1. **A prévia do demonstrativo somava um total diferente do documento.** O "Valor total" da
+   tela não incluía o empório — o tipo da tela nem tinha o campo. A tela discordava do PDF e
+   do que ficava salvo, que é a doença da planilha da Toca por outra porta.
+2. **O Histórico de ações imprimia o nome cru de três ações** (`ESTENDIDA`, `STATUS`,
+   `COMPLEMENTO`). A lista de verbos virou um `Record` do tipo inteiro, então **esquecer uma
+   ação nova agora é erro de compilação** — era isso que faltava.
+
+#### 70 testes, e por que eles são deste tamanho
+Cada defeito aqui é **silencioso**: a linha continua parecendo certa e quem descobre é o
+cliente, no bolso. Os quatro mais importantes foram **provados vermelhos antes de verdes**,
+degradando o código de propósito:
+
+| Degradação | O que falhou |
+|---|---|
+| "Recebi no balcão" lançando o valor cheio | o teste dos R$ 20,00 × R$ 40,00 |
+| o demonstrativo ignorando a dispensa | a taxa perdoada voltava a ser cobrada |
+| o caixa comparando com o valor da reserva | a taxa paga aparecia como "falta metade" |
+| o aviso mandando sempre o texto de sempre | o cobrado não recebia valor nem Pix |
 
 ### Ficou para DEPOIS do deploy da 2.0 — lista da revisão de 01/12/2026
 
@@ -2928,6 +3081,10 @@ isso isto nasce na **prévia**, e só vai ao oficial depois que o dono olhar e d
 12. **Dois pedidos simultâneos podem furar a trava da "última pessoa com acesso ao
     financeiro"** (e, do mesmo jeito, a da contagem do dia). A trava correta é do banco; a
     da aplicação confere antes e grava depois.
+    O "dispensar a cobrança do cancelamento" (11/12/2026) tem a mesma forma: confere que
+    há taxa e que ela não foi dispensada, depois grava. Dois cliques ao mesmo tempo
+    gravariam **duas linhas no histórico** da mesma dispensa — o valor dispensado é o
+    mesmo, então não há estrago de dinheiro, só um registro repetido.
 
 **Achado fora da revisão, no caminho**
 13. **A classe `bg-brand-yellow` não existe** (o token registrado é `--color-brand`, então
