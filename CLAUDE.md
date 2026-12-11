@@ -39,7 +39,7 @@ Substitui agenda física. Usada por clientes (área pública) e pela equipe (pai
   100% dentro de 12h. **REMARCAR sozinho continua preso ao prazo de 24h** — dentro dele a
   saída é cancelar pagando e marcar outra data, e a reserva nova NÃO abate a taxa. Ver
   "Cancelamento cobrado". *Isto substitui a regra antiga de "só cancela com mais de 12h";
-  no sistema OFICIAL ainda vale a antiga, até este trabalho sair da prévia.*
+  no sistema OFICIAL valeu a antiga até 11/12/2026 — lá com 24h, não 12h.*
 - Admin pode cancelar/reagendar sempre, sem prazo nenhum, e a recepção remarcando dentro
   das 24h não gera cobrança — é a porta humana, para quando o problema é do coworking.
 - Status: CONFIRMADA, REAGENDADA, CANCELADA, CONCLUIDA.
@@ -104,8 +104,12 @@ Substitui agenda física. Usada por clientes (área pública) e pela equipe (pai
 - Bloqueio criado em cima de reserva existente: mostrar as reservas afetadas e obrigar a equipe a cancelar ou remarcar cada uma antes de confirmar o bloqueio.
 
 ### Cancelamento, reagendamento e status
-- A janela de 12h conta a partir do início da reserva, em America/Sao_Paulo.
-- Ao reagendar, o novo horário também precisa estar a mais de 12h de distância — para o cliente. Para a equipe, não.
+- A janela conta a partir do início da reserva, em America/Sao_Paulo. O número é o
+  parâmetro `janelaCancelamentoHoras`, editável no painel: **24 em produção desde
+  22/09/2026** (o `12` que este arquivo citava era o padrão do seed — ver "A janela de
+  produção JÁ ERA 24h").
+- Ao reagendar, o novo horário também precisa estar fora da janela — para o cliente.
+  Para a equipe, não.
 - REAGENDADA: a reserva continua sendo a MESMA (mesmo identificador), muda de horário e fica marcada como REAGENDADA, guardando histórico das alterações.
 - CONCLUIDA: marcada automaticamente pela rotina agendada quando o horário de término passa e a reserva ainda estava confirmada.
 - O limite de reservas por telefone (quando ligado) conta apenas CONFIRMADA e REAGENDADA com início no futuro. Canceladas e concluídas não contam. Hoje está em zero — ver "Limite de reservas por telefone".
@@ -3263,9 +3267,61 @@ para o mesmo id (`52ad40af2c8d`). A data ficou sendo a da construção da prévi
 1. `docker ps` — o container subiu agora (aqui: 17:01:12);
 2. `docker logs` — as migrações aplicadas e o "Ready";
 3. o site abrindo;
-4. **uma rota NOVA pedida sem login: 401 significa que ela existe; 404 seria código
-   velho no ar.** Foi a prova mais direta de que o código novo estava rodando.
+4. ~~uma rota NOVA pedida sem login: 401 significa que ela existe~~ — **isto está
+   ERRADO, e foi corrigido em 11/12/2026. Ver a seção seguinte.**
 
 Isto não é um defeito do deploy — é um defeito da **conferência**. Ela passaria também
 num caso em que o deploy NÃO tivesse acontecido, se a data já estivesse diferente por
 outro motivo.
+
+#### A ROTA NOVA SEM LOGIN NÃO PROVA NADA (corrigido em 11/12/2026)
+
+> Isto corrige o passo 4 logo acima, que eu escrevi em 08/12 e usei como "a prova mais
+> direta". Ele não prova nada neste sistema.
+
+**O middleware exige login em TUDO que começa com `/api/admin`.** Ele responde 401
+**antes** de o Next decidir se a rota existe. Então 401 numa rota de `/api/admin` quer
+dizer apenas "preciso de login" — não diz se o código novo está no ar.
+
+**Conferido pedindo uma rota inventada:**
+
+| Pedido, sem login | Resposta |
+|---|---|
+| `/api/admin/reservas/abc/dispensar-cobranca` (a rota NOVA) | 401 |
+| `/api/admin/reservas/abc/cancelar` (rota antiga) | 401 |
+| `/api/admin/reservas/abc/nao-existe` (**inventada**) | **401** |
+
+A rota inventada responde igual à nova. **A conferência passaria num deploy que não
+aconteceu** — que é exatamente o defeito que a seção anterior existe para apontar, eu
+cometendo-o de novo na linha de baixo.
+
+**O que prova de verdade: procurar no BANCO algo que só existe no código novo.** A
+migração nova no log, a coluna nova, o modelo de mensagem novo, o parâmetro novo —
+nenhum deles pode estar ali se o deploy não rodou.
+
+**Para rota PÚBLICA (`/api/publico/…`) o teste antigo continua valendo**, porque ali não
+há porteiro na frente: 404 ali é código velho de verdade.
+
+**A lição maior:** conferência que não pode FALHAR não é conferência. Antes de confiar
+num sinal de deploy, vale perguntar "o que eu pediria para ver isto dar errado?" — aqui
+bastou pedir uma rota que não existe.
+
+### A janela de produção JÁ ERA 24h desde 22/09/2026 (descoberto em 11/12/2026)
+
+> Achado ao conferir produção antes do deploy do cancelamento cobrado. **Corrige o que
+> estava escrito neste arquivo**, que falava numa "janela de 12h" como se fosse o que
+> rodava no oficial.
+
+- **`janelaCancelamentoHoras` está em `24` em produção, com `atualizado_em` de
+  22/09/2026** — a equipe mudou pelo painel, e ninguém registrou aqui. O `12` que este
+  arquivo citava era o padrão do **seed**, nunca o valor que estava no ar.
+- **O que isso significa na prática:** desde setembro, o cliente no oficial **só**
+  conseguia cancelar ou remarcar com **mais de 24h** de antecedência. Dentro de 24h ele
+  não conseguia nada — tinha de ligar para a recepção.
+- **Consequência boa para este deploy:** o `UPDATE` da migração põe `24`, que é o valor
+  que já está lá. **Em produção ele não muda número nenhum**, só a descrição do campo.
+  A regra nova não aperta o prazo de ninguém: ela **abre** o que estava fechado — o
+  cliente passa a poder cancelar dentro das 24h, pagando.
+- **A lição:** parâmetro editável no painel **não tem o valor do seed**. Antes de
+  escrever "a janela é de X horas" neste arquivo, ler `configuracoes` no banco de
+  produção. O número do código é o de uma instância recém-criada, e mais nada.
