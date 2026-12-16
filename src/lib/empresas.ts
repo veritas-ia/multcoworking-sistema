@@ -19,8 +19,78 @@
  * vir escolhido na proxima reserva do mesmo numero. Ele e o padrao, nao a
  * fonte da verdade.
  */
+import {
+  cepValido,
+  cnpjValido,
+  contatoValido,
+  cpfValido,
+  emailValido,
+  somenteDigitos,
+} from "@/lib/documentos";
 import { prisma } from "@/lib/prisma";
 import { normalizarTelefone } from "@/lib/telefone";
+
+/**
+ * A FICHA CADASTRAL DA EMPRESA: os "DADOS DO CONTRATANTE" do papel.
+ *
+ * TUDO ACEITA NULO de proposito. A ficha de papel vem incompleta o tempo
+ * todo, e exigir campo faria a equipe nao cadastrar nada — ficaria tudo no
+ * papel, que e o lugar de onde isto veio.
+ *
+ * CNPJ, CPF e CEP vem SO COM OS DIGITOS. Quem escreve a pontuacao e a tela,
+ * com `cnpjVisivel` e companhia: guardar o enfeite faria o mesmo documento
+ * virar dois.
+ */
+export type FichaDaEmpresa = {
+  razaoSocial: string | null;
+  cnpj: string | null;
+  inscricaoEstadual: string | null;
+  endereco: string | null;
+  numero: string | null;
+  bairro: string | null;
+  cidade: string | null;
+  cep: string | null;
+  representanteNome: string | null;
+  representanteCpf: string | null;
+  representanteRg: string | null;
+  representanteNacionalidade: string | null;
+  representanteEstadoCivil: string | null;
+  representanteEndereco: string | null;
+  representanteNumero: string | null;
+  representanteBairro: string | null;
+  representanteCidade: string | null;
+  representanteCep: string | null;
+  celular: string | null;
+  telefoneFixo: string | null;
+  email: string | null;
+  observacoes: string | null;
+};
+
+/** Os campos da ficha, na ordem do papel. É a lista que o salvar percorre. */
+export const CAMPOS_DA_FICHA = [
+  "razaoSocial",
+  "cnpj",
+  "inscricaoEstadual",
+  "endereco",
+  "numero",
+  "bairro",
+  "cidade",
+  "cep",
+  "representanteNome",
+  "representanteCpf",
+  "representanteRg",
+  "representanteNacionalidade",
+  "representanteEstadoCivil",
+  "representanteEndereco",
+  "representanteNumero",
+  "representanteBairro",
+  "representanteCidade",
+  "representanteCep",
+  "celular",
+  "telefoneFixo",
+  "email",
+  "observacoes",
+] as const satisfies readonly (keyof FichaDaEmpresa)[];
 
 export type Empresa = {
   id: string;
@@ -28,6 +98,8 @@ export type Empresa = {
   ativa: boolean;
   /** Quantos telefones estao marcados como desta empresa. */
   telefones: number;
+  /** A ficha cadastral. NULA = nunca foi preenchida. */
+  ficha: FichaDaEmpresa | null;
 };
 
 /** Um telefone da base, com tudo que ajuda a equipe a reconhecer quem e. */
@@ -55,18 +127,59 @@ const MAXIMO_DO_NOME = 80;
 // Leitura
 // -----------------------------------------------------------------------------
 
-export async function listarEmpresas(): Promise<Empresa[]> {
-  const empresas = await prisma.empresa.findMany({
-    orderBy: { nome: "asc" },
-    include: { _count: { select: { telefones: true } } },
-  });
+/**
+ * A ficha vem JUNTO com a lista, em vez de numa segunda rota.
+ *
+ * Sao onze empresas: a lista inteira com ficha e minuscula, e buscar a ficha
+ * so ao abrir "Editar" faria a tela piscar a cada clique sem ganho nenhum.
+ *
+ * A relacao e pedida com `include` EXPLICITO, e e isso que a mantem fora de
+ * todo caminho que nao a pede — inclusive a rota publica que monta a lista de
+ * mensalistas do site. Um `findMany()` sem `select` traria todas as colunas
+ * de "empresas", mas nenhuma relacao.
+ */
+const COM_A_FICHA = {
+  _count: { select: { telefones: true } },
+  ficha: true,
+} as const;
 
-  return empresas.map((empresa) => ({
+/** Uma empresa como a tela a recebe, com a ficha junto. */
+function empresaParaTela(empresa: {
+  id: string;
+  nome: string;
+  ativa: boolean;
+  _count: { telefones: number };
+  ficha: (FichaDaEmpresa & { empresaId: string }) | null;
+}): Empresa {
+  return {
     id: empresa.id,
     nome: empresa.nome,
     ativa: empresa.ativa,
     telefones: empresa._count.telefones,
-  }));
+    ficha: fichaParaTela(empresa.ficha),
+  };
+}
+
+/** Tira as colunas de controle e deixa so o que a tela precisa. */
+function fichaParaTela(
+  ficha: (FichaDaEmpresa & { empresaId: string }) | null,
+): FichaDaEmpresa | null {
+  if (!ficha) {
+    return null;
+  }
+
+  return Object.fromEntries(
+    CAMPOS_DA_FICHA.map((campo) => [campo, ficha[campo]]),
+  ) as FichaDaEmpresa;
+}
+
+export async function listarEmpresas(): Promise<Empresa[]> {
+  const empresas = await prisma.empresa.findMany({
+    orderBy: { nome: "asc" },
+    include: COM_A_FICHA,
+  });
+
+  return empresas.map(empresaParaTela);
 }
 
 /**
@@ -213,23 +326,50 @@ export async function criarEmpresa(nome: string): Promise<Resultado<Empresa>> {
 
   const criada = await prisma.empresa.create({
     data: { nome: limpo },
-    include: { _count: { select: { telefones: true } } },
+    include: COM_A_FICHA,
   });
 
-  return {
-    ok: true,
-    dados: {
-      id: criada.id,
-      nome: criada.nome,
-      ativa: criada.ativa,
-      telefones: criada._count.telefones,
-    },
-  };
+  return { ok: true, dados: empresaParaTela(criada) };
 }
 
+/** Confere o nome novo: formato e repeticao. Nulo = esta tudo certo. */
+async function conferirNomeNovo(
+  id: string,
+  nome: string,
+): Promise<FalhaDeEmpresa | null> {
+  const erro = validarNome(nome);
+
+  if (erro) {
+    return { codigo: "REGRA", motivo: erro };
+  }
+
+  const repetida = await prisma.empresa.findUnique({ where: { nome: nome.trim() } });
+
+  if (repetida && repetida.id !== id) {
+    return {
+      codigo: "NOME_REPETIDO",
+      motivo: `Já existe uma empresa chamada "${nome.trim()}".`,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Renomeia, liga/desliga e grava a FICHA CADASTRAL.
+ *
+ * TUDO NUMA TRANSAÇÃO SÓ, e é por isso que a ficha não tem rota própria: a tela
+ * tem um botão "Salvar" e manda o nome junto com a ficha. Em dois pedidos, um
+ * nome repetido recusado depois da ficha gravada deixaria metade salva e metade
+ * não — e a pessoa veria um erro sem saber o que entrou.
+ *
+ * RENOMEAR TROCA O NOME TAMBÉM NAS RESERVAS ANTIGAS, e isso é o desejado: elas
+ * apontam para a empresa e não guardam o texto, então empresa que mudou de razão
+ * social não vira duas no relatório.
+ */
 export async function editarEmpresa(
   id: string,
-  dados: { nome?: string; ativa?: boolean },
+  dados: { nome?: string; ativa?: boolean; ficha?: Partial<FichaDaEmpresa> },
 ): Promise<Resultado<Empresa>> {
   const existente = await prisma.empresa.findUnique({ where: { id } });
 
@@ -238,43 +378,157 @@ export async function editarEmpresa(
   }
 
   if (dados.nome !== undefined) {
-    const erro = validarNome(dados.nome);
+    const falha = await conferirNomeNovo(id, dados.nome);
 
-    if (erro) {
-      return { ok: false, falha: { codigo: "REGRA", motivo: erro } };
-    }
-
-    const repetida = await prisma.empresa.findUnique({ where: { nome: dados.nome.trim() } });
-
-    if (repetida && repetida.id !== id) {
-      return {
-        ok: false,
-        falha: {
-          codigo: "NOME_REPETIDO",
-          motivo: `Já existe uma empresa chamada "${dados.nome.trim()}".`,
-        },
-      };
+    if (falha) {
+      return { ok: false, falha };
     }
   }
 
-  const atualizada = await prisma.empresa.update({
-    where: { id },
-    data: {
-      ...(dados.nome !== undefined ? { nome: dados.nome.trim() } : {}),
-      ...(dados.ativa !== undefined ? { ativa: dados.ativa } : {}),
-    },
-    include: { _count: { select: { telefones: true } } },
+  const ficha = dados.ficha ? conferirFicha(dados.ficha) : null;
+
+  if (ficha && !ficha.ok) {
+    return ficha;
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.empresa.update({
+      where: { id },
+      data: {
+        ...(dados.nome !== undefined ? { nome: dados.nome.trim() } : {}),
+        ...(dados.ativa !== undefined ? { ativa: dados.ativa } : {}),
+      },
+    });
+
+    if (ficha?.ok) {
+      await tx.fichaDaEmpresa.upsert({
+        where: { empresaId: id },
+        create: { empresaId: id, ...ficha.dados },
+        update: ficha.dados,
+      });
+    }
   });
 
   return {
     ok: true,
-    dados: {
-      id: atualizada.id,
-      nome: atualizada.nome,
-      ativa: atualizada.ativa,
-      telefones: atualizada._count.telefones,
-    },
+    dados: empresaParaTela(
+      await prisma.empresa.findUniqueOrThrow({ where: { id }, include: COM_A_FICHA }),
+    ),
   };
+}
+
+// -----------------------------------------------------------------------------
+// A ficha cadastral
+// -----------------------------------------------------------------------------
+
+/** O maior texto que um campo da ficha aceita. */
+const MAXIMO_DO_CAMPO = 160;
+/** As observações são o campo livre do papel, e cabem mais. */
+const MAXIMO_DA_OBSERVACAO = 1000;
+
+/**
+ * A regra de cada campo que não é texto solto.
+ *
+ * TABELA, e não uma pilha de `if`: assim acrescentar um campo é acrescentar
+ * uma linha, e nenhum caminho de validação fica esquecido para trás. Campo que
+ * não aparece aqui é texto livre — só é aparado e tem o tamanho conferido.
+ */
+const REGRA_DO_CAMPO: Partial<
+  Record<
+    keyof FichaDaEmpresa,
+    { valida: (bruto: string) => boolean; guarda: (bruto: string) => string; erro: string }
+  >
+> = {
+  cnpj: {
+    valida: cnpjValido,
+    guarda: somenteDigitos,
+    erro: "O CNPJ não confere. Verifique os números — os dois últimos são de controle.",
+  },
+  representanteCpf: {
+    valida: cpfValido,
+    guarda: somenteDigitos,
+    erro: "O CPF do representante não confere. Verifique os números.",
+  },
+  cep: {
+    valida: cepValido,
+    guarda: somenteDigitos,
+    erro: "O CEP precisa ter oito números.",
+  },
+  representanteCep: {
+    valida: cepValido,
+    guarda: somenteDigitos,
+    erro: "O CEP do representante precisa ter oito números.",
+  },
+  celular: {
+    valida: contatoValido,
+    guarda: somenteDigitos,
+    erro: "O celular precisa ter de 8 a 13 números.",
+  },
+  telefoneFixo: {
+    valida: contatoValido,
+    guarda: somenteDigitos,
+    erro: "O telefone fixo precisa ter de 8 a 13 números.",
+  },
+  email: {
+    valida: emailValido,
+    guarda: (bruto) => bruto.trim(),
+    erro: "O e-mail não parece um endereço válido.",
+  },
+};
+
+/** O que vai para o banco, depois de conferido. */
+type FichaConferida = { [K in keyof FichaDaEmpresa]?: string | null };
+
+/**
+ * Confere e normaliza o que a tela mandou.
+ *
+ * TRÊS ESTADOS POR CAMPO, como o preço combinado e a cota de horas:
+ *  - **ausente**: fica como está no banco;
+ *  - **vazio**: a equipe apagou de propósito, e o campo é limpo;
+ *  - **com texto**: vale ele.
+ *
+ * O VAZIO APAGA, e isto é o contrário da regra do "preço especial por hora" —
+ * de propósito. Lá o campo vinha em branco por descuido da tela e apagá-lo
+ * tiraria em silêncio um preço negociado. Aqui o formulário manda sempre o que
+ * está na tela, e apagar um CNPJ digitado errado precisa ser possível: sem
+ * isso, o erro ficaria gravado para sempre.
+ */
+function conferirFicha(dados: Partial<FichaDaEmpresa>): Resultado<FichaConferida> {
+  const conferida: FichaConferida = {};
+
+  for (const campo of CAMPOS_DA_FICHA) {
+    const bruto = dados[campo];
+
+    if (bruto === undefined) {
+      continue;
+    }
+
+    const texto = (bruto ?? "").trim();
+
+    if (texto === "") {
+      conferida[campo] = null;
+      continue;
+    }
+
+    const limite = campo === "observacoes" ? MAXIMO_DA_OBSERVACAO : MAXIMO_DO_CAMPO;
+
+    if (texto.length > limite) {
+      return {
+        ok: false,
+        falha: { codigo: "REGRA", motivo: `Texto longo demais (máximo ${limite}).` },
+      };
+    }
+
+    const regra = REGRA_DO_CAMPO[campo];
+
+    if (regra && !regra.valida(texto)) {
+      return { ok: false, falha: { codigo: "REGRA", motivo: regra.erro } };
+    }
+
+    conferida[campo] = regra ? regra.guarda(texto) : texto;
+  }
+
+  return { ok: true, dados: conferida };
 }
 
 /**

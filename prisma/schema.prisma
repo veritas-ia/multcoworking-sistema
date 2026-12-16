@@ -388,8 +388,77 @@ model Empresa {
   demonstrativos Demonstrativo[]
   lancamentos    Lancamento[]
   contratos      ContratoMensal[]
+  ficha          FichaDaEmpresa?
 
   @@map("empresas")
+}
+
+/// A FICHA CADASTRAL DA EMPRESA — os "DADOS DO CONTRATANTE" do formulario de
+/// papel que a equipe preenche a mao hoje.
+///
+/// POR QUE E TABELA SEPARADA, e nao colunas em "empresas": ela guarda CPF e RG
+/// do representante. Um `findMany()` do Prisma SEM `select` devolve TODAS as
+/// colunas escalares da tabela, mas NENHUMA relacao — relacao so vem com
+/// `include` explicito. Morando aqui, nenhum caminho que le empresa (inclusive
+/// a rota PUBLICA que monta a lista do site) pode vazar documento por
+/// descuido: seria preciso pedir de proposito.
+///
+/// TODOS OS CAMPOS ACEITAM NULO, de proposito. A ficha de papel vem
+/// incompleta o tempo todo, e exigir campo faria a equipe nao cadastrar nada —
+/// ficaria tudo no papel, que e o lugar de onde isto veio.
+///
+/// CPF, CNPJ E CEP SAO GUARDADOS SO COM OS DIGITOS. A pontuacao e enfeite de
+/// leitura; guardada, o mesmo CNPJ viraria dois ("62.540.019/0001-88" e
+/// "62540019000188") sem ninguem perceber.
+model FichaDaEmpresa {
+  empresaId String  @id @map("empresa_id")
+  empresa   Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+
+  /// O nome formal do contrato. "empresas.nome" continua sendo o nome curto
+  /// que a equipe e o cliente veem na lista do site.
+  razaoSocial        String? @map("razao_social")
+  /// So os 14 digitos. O banco confere o tamanho; os digitos verificadores
+  /// sao conferidos na aplicacao (`cnpjValido`), que sabe fazer a conta.
+  cnpj               String?
+  inscricaoEstadual  String? @map("inscricao_estadual")
+
+  endereco String?
+  numero   String?
+  bairro   String?
+  cidade   String?
+  /// So os 8 digitos.
+  cep      String?
+
+  /// QUEM ASSINA o contrato. Fica aqui como texto, e nao como um Cliente: o
+  /// representante costuma nao ser cliente do coworking, e criar um cadastro
+  /// de pessoa para ele o faria aparecer nos relatorios de uso sem nunca ter
+  /// reservado nada.
+  representanteNome          String? @map("representante_nome")
+  /// So os 11 digitos.
+  representanteCpf           String? @map("representante_cpf")
+  representanteRg            String? @map("representante_rg")
+  representanteNacionalidade String? @map("representante_nacionalidade")
+  representanteEstadoCivil   String? @map("representante_estado_civil")
+  representanteEndereco      String? @map("representante_endereco")
+  representanteNumero        String? @map("representante_numero")
+  representanteBairro        String? @map("representante_bairro")
+  representanteCidade        String? @map("representante_cidade")
+  /// So os 8 digitos.
+  representanteCep           String? @map("representante_cep")
+
+  /// CONTATO, e nao identidade. O telefone da reserva agrupa o cliente e
+  /// recebe as mensagens, por isso exige celular de 9 digitos; estes sao
+  /// recados escritos no papel — o fixo tem 8 digitos e seria recusado la.
+  celular     String?
+  telefoneFixo String? @map("telefone_fixo")
+  email       String?
+
+  observacoes String?
+
+  criadoEm     DateTime @default(now()) @map("criado_em") @db.Timestamptz(3)
+  atualizadoEm DateTime @updatedAt @map("atualizado_em") @db.Timestamptz(3)
+
+  @@map("fichas_empresa")
 }
 
 /// Qual telefone pertence a qual empresa.

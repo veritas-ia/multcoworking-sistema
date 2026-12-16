@@ -400,11 +400,62 @@ export function reordenarFotos(
 // Empresas (27/10/2026)
 // -----------------------------------------------------------------------------
 
+/**
+ * A FICHA CADASTRAL da empresa, como a tela a recebe.
+ *
+ * CNPJ, CPF e CEP vêm SÓ COM OS DÍGITOS. Quem escreve a pontuação é a tela,
+ * com `cnpjVisivel` e companhia: guardar o enfeite faria o mesmo documento
+ * virar dois.
+ */
+export type FichaDaEmpresa = {
+  razaoSocial: string | null;
+  cnpj: string | null;
+  inscricaoEstadual: string | null;
+  endereco: string | null;
+  numero: string | null;
+  bairro: string | null;
+  cidade: string | null;
+  cep: string | null;
+  representanteNome: string | null;
+  representanteCpf: string | null;
+  representanteRg: string | null;
+  representanteNacionalidade: string | null;
+  representanteEstadoCivil: string | null;
+  representanteEndereco: string | null;
+  representanteNumero: string | null;
+  representanteBairro: string | null;
+  representanteCidade: string | null;
+  representanteCep: string | null;
+  celular: string | null;
+  telefoneFixo: string | null;
+  email: string | null;
+  observacoes: string | null;
+};
+
 export type EmpresaDoPainel = {
   id: string;
   nome: string;
   ativa: boolean;
   telefones: number;
+  /** NULA = a ficha nunca foi preenchida. */
+  ficha: FichaDaEmpresa | null;
+};
+
+/**
+ * O contrato mensal VIGENTE de uma empresa, para o cartão dela.
+ *
+ * `valorMensal` NULO quer dizer "quem está olhando não tem acesso ao
+ * Financeiro", e nunca "não tem valor": no banco ele é obrigatório. A tela
+ * escreve "valor não exibido" em vez de deixar um buraco.
+ */
+export type ContratoDaEmpresa = {
+  empresaId: string;
+  espaco: string | null;
+  diaVencimento: number;
+  cotaHoras: number | null;
+  inicio: string;
+  fim: string | null;
+  valorMensal: string | null;
 };
 
 export type ClienteConhecido = {
@@ -425,6 +476,9 @@ export function buscarEmpresas(sinal?: AbortSignal): Promise<{
   empresas: EmpresaDoPainel[];
   clientes: ClienteConhecido[];
   sugestoes: SugestaoDeEmpresa[];
+  contratos: ContratoDaEmpresa[];
+  /** Falso quando o acesso de quem está olhando não inclui o Financeiro. */
+  mostraValores: boolean;
 }> {
   return pedir("/api/admin/empresas", { signal: sinal });
 }
@@ -436,9 +490,22 @@ export function criarEmpresa(nome: string): Promise<{ empresa: EmpresaDoPainel }
   });
 }
 
+/**
+ * Renomeia, liga/desliga e grava a ficha — TUDO NO MESMO PEDIDO.
+ *
+ * A tela tem um botão "Salvar" só, e o servidor grava os dois na mesma
+ * transação. Em dois pedidos, um nome repetido recusado depois da ficha
+ * gravada deixaria metade salva e metade não.
+ *
+ * Campo da ficha AUSENTE fica como está; campo VAZIO apaga.
+ */
 export function editarEmpresa(
   id: string,
-  dados: { nome?: string; ativa?: boolean },
+  dados: {
+    nome?: string;
+    ativa?: boolean;
+    ficha?: Partial<Record<keyof FichaDaEmpresa, string>>;
+  },
 ): Promise<{ empresa: EmpresaDoPainel }> {
   return pedir(`/api/admin/empresas/${id}`, {
     method: "PATCH",

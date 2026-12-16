@@ -10,8 +10,13 @@ import {
   sugerirAgrupamentos,
   vincularTelefone,
 } from "@/lib/empresas";
+import { listarContratos } from "@/lib/financeiro";
 
-import { operadorDaRequisicao, statusDaFalhaAdmin } from "../operador";
+import {
+  adminDaRequisicao,
+  operadorDaRequisicao,
+  statusDaFalhaAdmin,
+} from "../operador";
 
 export const dynamic = "force-dynamic";
 
@@ -33,19 +38,57 @@ const Vinculo = z.object({
  * Só para quem está logado: a lista tem nome e telefone de cliente.
  */
 export async function GET(requisicao: NextRequest): Promise<NextResponse> {
-  if (!(await operadorDaRequisicao(requisicao))) {
+  const eu = await adminDaRequisicao(requisicao);
+
+  if (!eu) {
     return respostaErro(401, "Faça login no painel para continuar.", "SEM_SESSAO_ADMIN");
   }
 
-  const [empresas, clientes] = await Promise.all([
+  const [empresas, clientes, contratos] = await Promise.all([
     listarEmpresas(),
     listarClientesConhecidos(),
+    listarContratos({ somenteVigentes: true }),
   ]);
+
+  /*
+   * O CONTRATO VEM JUNTO, mas o VALOR SÓ PARA QUEM TEM O FINANCEIRO.
+   *
+   * O dono pediu o cartão da empresa dizendo "essa empresa é mensalista de
+   * quanto". Só que esta tela é Configurações, e ela é aberta a quem NÃO vê o
+   * Financeiro — a recepção. Mandar o valor para todo mundo furaria a fronteira
+   * de 17/11, que existe justamente porque o valor dos contratos é dinheiro.
+   *
+   * A divisão é: QUE a empresa é mensalista e de qual espaço é informação de
+   * trabalho (a recepção precisa saber quem ocupa a Sala 1); QUANTO ela paga é
+   * dinheiro. O valor nulo diz "não é para você ver", nunca "não tem valor" —
+   * no banco ele é obrigatório.
+   *
+   * E A TRANCA É AQUI, no servidor, lendo o banco a cada pedido. Esconder na
+   * tela não impediria ninguém de pedir a rota direto.
+   */
+  const contratosDaEmpresa = contratos.flatMap((contrato) =>
+    contrato.empresa === null
+      ? []
+      : [
+          {
+            empresaId: contrato.empresa.id,
+            espaco: contrato.espaco?.nome ?? null,
+            diaVencimento: contrato.diaVencimento,
+            cotaHoras: contrato.cotaHoras,
+            inicio: contrato.inicio,
+            fim: contrato.fim,
+            valorMensal: eu.acessoFinanceiro ? contrato.valorMensal : null,
+          },
+        ],
+  );
 
   return NextResponse.json({
     empresas,
     clientes,
     sugestoes: sugerirAgrupamentos(clientes),
+    contratos: contratosDaEmpresa,
+    /* A tela escreve "valor não exibido" em vez de deixar um buraco. */
+    mostraValores: eu.acessoFinanceiro,
   });
 }
 
