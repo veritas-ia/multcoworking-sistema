@@ -16,6 +16,7 @@ import {
   type ClienteDoPainel,
   type SugestaoDeJuncao,
 } from "./api";
+import { CartaoDoCliente } from "./cartao-do-cliente";
 import { CaixaInformativa, Secao } from "./pecas";
 
 function mensagemDe(erro: unknown, padrao: string): string {
@@ -165,6 +166,7 @@ export function AbaDeClientes() {
                   cliente={cliente}
                   salvando={salvando}
                   comAviso={comAviso}
+                  recarregar={() => carregar()}
                 />
               ))}
             </ul>
@@ -269,15 +271,15 @@ function Sugestao({
   );
 }
 
-function LinhaDoCliente({
-  cliente,
-  salvando,
-  comAviso,
-}: {
+type PropsDaLinha = {
   cliente: ClienteDoPainel;
   salvando: boolean;
   comAviso: (acao: () => Promise<string | void>, padrao: string) => Promise<void>;
-}) {
+  /** Recarrega a lista depois que a ficha ou um anexo muda. */
+  recarregar: () => Promise<void>;
+};
+
+function LinhaDoCliente({ cliente, salvando, comAviso, recarregar }: PropsDaLinha) {
   const [nome, setNome] = useState(cliente.nome);
   const [separando, setSeparando] = useState<string | null>(null);
   const [nomeNovo, setNomeNovo] = useState("");
@@ -347,6 +349,11 @@ function LinhaDoCliente({
         {cliente.reservas === 1 ? "reserva" : "reservas"}
         {cliente.ultimaReserva ? ` · última em ${emDiaEMes(cliente.ultimaReserva)}` : ""}
       </p>
+
+      {/* O CARTÃO DO CLIENTE: a ficha cadastral e os PDFs, pedido do dono em
+          16/12/2026. Fica fechado até alguém virar — a lista precisa continuar
+          sendo uma lista. */}
+      <CartaoDoCliente cliente={cliente} aoMudar={recarregar} />
 
       {/* SEPARAR só aparece com dois ou mais números: tirar o único telefone
           de um cadastro criaria uma cópia dele, sem resolver nada. */}

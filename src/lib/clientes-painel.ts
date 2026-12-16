@@ -14,6 +14,14 @@
  * faturamento somado na pessoa errada, e ninguem reclamaria — o numero
  * continuaria parecendo certo. Mesma regra da tela de empresas.
  */
+import {
+  anexoParaTela,
+  fichaParaTela,
+  SELECT_DA_FICHA,
+  SELECT_DO_ANEXO,
+  type AnexoDoCliente,
+  type FichaDoCliente,
+} from "./ficha-do-cliente";
 import { prisma } from "./prisma";
 import { normalizarTelefone, telefoneVisivel } from "./telefone";
 
@@ -33,6 +41,10 @@ export type ClienteDoPainel = {
   horas: number;
   /** "AAAA-MM-DD" da reserva mais recente, ou null para cadastro sem reserva. */
   ultimaReserva: string | null;
+  /** A ficha cadastral, ou null para quem ainda nao tem nenhuma preenchida. */
+  ficha: FichaDoCliente | null;
+  /** Os PDFs guardados, SEM os bytes. */
+  anexos: AnexoDoCliente[];
 };
 
 export type Sugestao = {
@@ -61,6 +73,10 @@ export async function listarClientes(): Promise<ClienteDoPainel[]> {
         nome: true,
         ativo: true,
         telefones: { select: { telefone: true }, orderBy: { criadoEm: "asc" } },
+        // A ficha nao carrega byte nenhum, e os anexos vem sem o conteudo:
+        // `conteudo` NAO esta nesta lista de proposito.
+        ficha: { select: SELECT_DA_FICHA },
+        anexos: { orderBy: { enviadoEm: "desc" }, select: SELECT_DO_ANEXO },
       },
     }),
     prisma.reserva.findMany({
@@ -109,6 +125,8 @@ export async function listarClientes(): Promise<ClienteDoPainel[]> {
       reservas: dados?.reservas ?? 0,
       horas: Math.round(((dados?.minutos ?? 0) / 60) * 10) / 10,
       ultimaReserva: dados?.ultima.toISOString().slice(0, 10) ?? null,
+      ficha: fichaParaTela(cliente.ficha),
+      anexos: cliente.anexos.map(anexoParaTela),
     };
   });
 }

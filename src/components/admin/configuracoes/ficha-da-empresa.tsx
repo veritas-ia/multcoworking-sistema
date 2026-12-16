@@ -1,9 +1,9 @@
 "use client";
 
-import { Campo } from "@/components/ui/campo";
 import { cepVisivel, cnpjVisivel, cpfVisivel } from "@/lib/documentos";
 
 import type { ContratoDaEmpresa, FichaDaEmpresa } from "./api";
+import { camposDosBlocos, CamposEmBlocos, type BlocoDeCampos } from "./campos-em-blocos";
 
 /** A ficha com tudo em texto, que é como o formulário a edita. */
 export type FichaEmTexto = Record<keyof FichaDaEmpresa, string>;
@@ -15,10 +15,7 @@ export type FichaEmTexto = Record<keyof FichaDaEmpresa, string>;
  * frente, e qualquer outra ordem a faria procurar campo por campo. Os grupos
  * são os mesmos blocos da folha.
  */
-export const BLOCOS_DA_FICHA: readonly {
-  titulo: string;
-  campos: readonly { campo: keyof FichaDaEmpresa; etiqueta: string; dica?: string }[];
-}[] = [
+export const BLOCOS_DA_FICHA: readonly BlocoDeCampos<keyof FichaDaEmpresa>[] = [
   {
     titulo: "A empresa",
     campos: [
@@ -61,15 +58,13 @@ export const BLOCOS_DA_FICHA: readonly {
         dica: "Aceita 8 dígitos: é um recado, não o telefone que recebe as mensagens.",
       },
       { campo: "email", etiqueta: "E-mail" },
-      { campo: "observacoes", etiqueta: "Observações" },
+      { campo: "observacoes", etiqueta: "Observações", limite: 1000 },
     ],
   },
 ];
 
 /** Todos os campos, numa lista só. */
-export const CAMPOS_DA_FICHA = BLOCOS_DA_FICHA.flatMap((bloco) =>
-  bloco.campos.map((campo) => campo.campo),
-);
+export const CAMPOS_DA_FICHA = camposDosBlocos(BLOCOS_DA_FICHA);
 
 /** Como cada campo aparece no formulário: com pontuação, quando tem. */
 const COMO_ESCREVER: Partial<Record<keyof FichaDaEmpresa, (guardado: string) => string>> = {
@@ -111,27 +106,12 @@ export function FormularioDaFicha({
   desabilitado: boolean;
 }) {
   return (
-    <div className="flex flex-col gap-5">
-      {BLOCOS_DA_FICHA.map((bloco) => (
-        <div key={bloco.titulo} className="flex flex-col gap-3">
-          <p className="text-sm font-semibold text-text-primary">{bloco.titulo}</p>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            {bloco.campos.map((item) => (
-              <Campo
-                key={item.campo}
-                etiqueta={item.etiqueta}
-                value={valores[item.campo]}
-                maxLength={item.campo === "observacoes" ? 1000 : 160}
-                disabled={desabilitado}
-                dica={item.dica}
-                onChange={(evento) => aoMudar(item.campo, evento.target.value)}
-              />
-            ))}
-          </div>
-        </div>
-      ))}
-    </div>
+    <CamposEmBlocos
+      blocos={BLOCOS_DA_FICHA}
+      valores={valores}
+      aoMudar={aoMudar}
+      desabilitado={desabilitado}
+    />
   );
 }
 

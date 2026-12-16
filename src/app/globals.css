@@ -129,3 +129,60 @@
     @apply font-sans;
   }
 }
+
+/* =============================================================================
+   O CARTÃO QUE VIRA (16/12/2026)
+
+   Pedido do dono do coworking para a ficha do cliente: *"pode até fazer uma
+   animaçãozinha 3D desse cartão, que, na hora que você clica no cliente, ele
+   vai virar o cartãozinho e aí mostra o pop-up das informações"*.
+
+   CSS PURO, sem biblioteca: a stack do projeto não tem nenhuma de animação, e
+   um giro de 180 graus são três propriedades. Mesma decisão dos gráficos em SVG.
+
+   AS DUAS FACES FICAM NA MESMA CÉLULA DE GRADE, e não posicionadas por cima
+   uma da outra: assim a altura do cartão acompanha a face MAIOR e nada é
+   cortado. Com posicionamento absoluto seria preciso fixar uma altura, e a
+   ficha de catorze campos não cabe numa altura fixa.
+   ========================================================================== */
+.cartao-3d {
+  perspective: 1400px;
+}
+
+.cartao-3d-giro {
+  display: grid;
+  transform-style: preserve-3d;
+  transition: transform 450ms cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+.cartao-3d-virado .cartao-3d-giro {
+  transform: rotateY(180deg);
+}
+
+.cartao-3d-face {
+  grid-area: 1 / 1;
+  backface-visibility: hidden;
+}
+
+.cartao-3d-verso {
+  transform: rotateY(180deg);
+}
+
+/* A face escondida não recebe clique nem foco de teclado: sem isto, o Tab
+   entraria nos botões do outro lado do cartão, que ninguém está vendo. */
+.cartao-3d-oculta {
+  visibility: hidden;
+}
+
+/*
+ * QUEM PEDIU MENOS MOVIMENTO NÃO VÊ O GIRO.
+ *
+ * A troca continua acontecendo — o verso aparece do mesmo jeito —, só que na
+ * hora. Giro de 180 graus é exatamente o tipo de animação que causa enjoo em
+ * quem tem sensibilidade a movimento, e a recepção usa esta tela o dia todo.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .cartao-3d-giro {
+    transition: none;
+  }
+}

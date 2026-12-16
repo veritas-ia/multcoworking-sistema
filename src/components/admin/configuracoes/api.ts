@@ -628,6 +628,43 @@ export function desmarcarTelefoneDeBalcao(
 // Cadastro de clientes (Fase 14, parte B)
 // -----------------------------------------------------------------------------
 
+/**
+ * A FICHA CADASTRAL DA PESSOA — a versão de pessoa física do formulário de
+ * papel. É o "cartão de cliente" que o dono pediu em 16/12/2026.
+ *
+ * CPF, RG, CEP e telefone vêm SÓ COM OS DÍGITOS. Quem escreve a pontuação é a
+ * tela: guardar o enfeite faria o mesmo documento virar dois.
+ *
+ * `profissao` é o OFÍCIO escrito no papel (advogado, contador), e NÃO a "área
+ * de atuação" perguntada em cada reserva — aquela é outra coisa, com o mesmo
+ * nome, e vive na tabela `profissoes`.
+ */
+export type FichaDoCliente = {
+  cpf: string | null;
+  rg: string | null;
+  nacionalidade: string | null;
+  estadoCivil: string | null;
+  profissao: string | null;
+  celular: string | null;
+  telefoneFixo: string | null;
+  email: string | null;
+  endereco: string | null;
+  numero: string | null;
+  bairro: string | null;
+  cidade: string | null;
+  cep: string | null;
+  observacoes: string | null;
+};
+
+/** Um PDF guardado, SEM os bytes: a tela só precisa do nome e do tamanho. */
+export type AnexoDoCliente = {
+  id: string;
+  nomeArquivo: string;
+  tamanho: number;
+  enviadoPorNome: string | null;
+  enviadoEm: string;
+};
+
 export type ClienteDoPainel = {
   id: string;
   nome: string;
@@ -637,6 +674,9 @@ export type ClienteDoPainel = {
   reservas: number;
   horas: number;
   ultimaReserva: string | null;
+  /** NULA = a ficha nunca foi preenchida. */
+  ficha: FichaDoCliente | null;
+  anexos: AnexoDoCliente[];
 };
 
 export type SugestaoDeJuncao = {
@@ -683,6 +723,77 @@ export function juntarClientes(
     method: "POST",
     body: JSON.stringify({ acao: "juntar", principalId, absorvidoId }),
   });
+}
+
+/**
+ * Grava a ficha cadastral da pessoa.
+ *
+ * Campo com string VAZIA apaga o que estava gravado; campo AUSENTE fica como
+ * está. A tela manda sempre tudo que está no formulário, então apagar um CPF
+ * digitado errado funciona — sem isso o erro ficaria gravado para sempre.
+ */
+export function salvarFichaDoCliente(
+  id: string,
+  ficha: Partial<Record<keyof FichaDoCliente, string>>,
+): Promise<{ ficha: FichaDoCliente; mensagem: string }> {
+  return pedir("/api/admin/cadastro-clientes", {
+    method: "POST",
+    body: JSON.stringify({ acao: "ficha", id, ficha }),
+  });
+}
+
+/**
+ * Envia o PDF da ficha assinada.
+ *
+ * `fetch` direto, e não o `pedir`: ele põe `Content-Type: application/json` em
+ * todo pedido com corpo, e num multipart isso faz o servidor não achar o
+ * separador do arquivo — o envio falharia sem dizer por quê.
+ */
+export async function anexarPdfDoCliente(
+  id: string,
+  arquivo: File,
+): Promise<{ anexo: AnexoDoCliente; mensagem: string }> {
+  const formulario = new FormData();
+  formulario.set("arquivo", arquivo);
+
+  let resposta: Response;
+
+  try {
+    resposta = await fetch(`/api/admin/cadastro-clientes/${id}/anexos`, {
+      method: "POST",
+      cache: "no-store",
+      body: formulario,
+    });
+  } catch {
+    throw new ErroDaApi(0, "Não conseguimos falar com o servidor. Verifique sua conexão.");
+  }
+
+  const corpo: unknown = await resposta.json().catch(() => null);
+
+  if (!resposta.ok) {
+    const { erro, codigo } = lerErro(corpo);
+    throw new ErroDaApi(
+      resposta.status,
+      erro ?? "Não foi possível enviar o PDF.",
+      codigo ?? null,
+    );
+  }
+
+  return corpo as { anexo: AnexoDoCliente; mensagem: string };
+}
+
+export function removerAnexoDoCliente(
+  id: string,
+  anexoId: string,
+): Promise<{ mensagem: string }> {
+  return pedir(`/api/admin/cadastro-clientes/${id}/anexos/${anexoId}`, {
+    method: "DELETE",
+  });
+}
+
+/** O endereço de onde o navegador baixa o PDF. É um link comum, com sessão. */
+export function enderecoDoAnexo(id: string, anexoId: string): string {
+  return `/api/admin/cadastro-clientes/${id}/anexos/${anexoId}`;
 }
 
 export function separarTelefone(

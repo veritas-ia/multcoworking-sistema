@@ -50,6 +50,31 @@ export function pedidoGet(
   return new NextRequest(url, { method: "GET", headers: cabecalhos(opcoes) });
 }
 
+/**
+ * Monta um pedido POST com UM ARQUIVO (multipart), como o navegador manda.
+ *
+ * O `Content-Type` com o separador e escrito pelo proprio `Request` a partir do
+ * `FormData` — escrito a mao, o separador nao bateria com o corpo e
+ * `requisicao.formData()` falharia, sem dizer por que.
+ */
+export function pedidoArquivo(
+  caminho: string,
+  arquivo: { nome: string; tipo: string; bytes: Uint8Array },
+  opcoes: { cookie?: string; campo?: string } = {},
+): NextRequest {
+  const formulario = new FormData();
+  formulario.set(
+    opcoes.campo ?? "arquivo",
+    new File([new Uint8Array(arquivo.bytes)], arquivo.nome, { type: arquivo.tipo }),
+  );
+
+  return new NextRequest(`${BASE}${caminho}`, {
+    method: "POST",
+    headers: cabecalhos(opcoes),
+    body: formulario,
+  });
+}
+
 /** Monta um pedido DELETE, opcionalmente com cookie de sessao. */
 export function pedidoDelete(
   caminho: string,

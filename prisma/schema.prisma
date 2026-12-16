@@ -529,10 +529,105 @@ model Cliente {
   consumosEmporio ConsumoDoEmporio[]
   lancamentos     Lancamento[]
   contratos       ContratoMensal[]
+  ficha           FichaDoCliente?
+  anexos          AnexoDoCliente[]
 
   @@index([nome])
   @@index([empresaId])
   @@map("clientes")
+}
+
+/// A FICHA CADASTRAL DA PESSOA — o formulario de papel que a equipe preenche
+/// a mao hoje, na versao de pessoa fisica.
+///
+/// POR QUE E TABELA SEPARADA, e nao colunas em "clientes": ela guarda CPF e
+/// RG. Um `findMany()` do Prisma SEM `select` devolve TODAS as colunas
+/// escalares da tabela, mas NENHUMA relacao. Morando aqui, nenhum caminho que
+/// le cliente pode vazar documento por descuido — seria preciso pedir de
+/// proposito. Mesma razao de `fichas_empresa`.
+///
+/// O NOME NAO ESTA AQUI: ele e `clientes.nome`, que ja existe e e o rotulo do
+/// relatorio. Duplica-lo faria o mesmo cliente ter dois nomes que um dia
+/// discordariam.
+///
+/// TODOS OS CAMPOS ACEITAM NULO, de proposito: a ficha de papel vem incompleta
+/// o tempo todo, e exigir campo faria a equipe nao cadastrar nada.
+model FichaDoCliente {
+  clienteId String  @id @map("cliente_id")
+  cliente   Cliente @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+
+  /// So os 11 digitos. Os digitos verificadores sao conferidos na aplicacao.
+  cpf          String?
+  rg           String?
+  nacionalidade String?
+  estadoCivil  String? @map("estado_civil")
+
+  /// "PROFISSAO" do papel: o oficio da pessoa, escrito a mao.
+  ///
+  /// NAO CONFUNDIR com `reservas.profissao_id`, que aponta para a tabela
+  /// `profissoes` — aquilo e a AREA DE ATUACAO perguntada em cada reserva e
+  /// serve ao relatorio. Sao duas coisas com o mesmo nome: uma e do cadastro
+  /// da pessoa, a outra e da reserva daquele dia.
+  profissao String?
+
+  /// CONTATO, e nao identidade. O telefone que recebe confirmacao e lembrete
+  /// e o de `telefones_cliente`; estes sao recados escritos no papel, e o
+  /// fixo tem 8 digitos.
+  celular      String?
+  telefoneFixo String? @map("telefone_fixo")
+  email        String?
+
+  endereco String?
+  numero   String?
+  bairro   String?
+  cidade   String?
+  /// So os 8 digitos.
+  cep      String?
+
+  observacoes String?
+
+  criadoEm     DateTime @default(now()) @map("criado_em") @db.Timestamptz(3)
+  atualizadoEm DateTime @updatedAt @map("atualizado_em") @db.Timestamptz(3)
+
+  @@map("fichas_cliente")
+}
+
+/// O PDF DA FICHA ASSINADA, guardado NO BANCO.
+///
+/// POR QUE NO BANCO, e nao no Cloudinary onde moram as fotos das salas
+/// (decisao do Lua em 16/12/2026):
+///  - as credenciais do Cloudinary estao VAZIAS na previa de proposito, para
+///    a previa nao apagar foto de verdade do site. O anexo simplesmente nao
+///    funcionaria justamente onde o dono confere;
+///  - o modulo de Cloudinary daqui so sabe mandar IMAGEM (`image/upload`);
+///  - no banco, o arquivo entra no backup diario junto com o resto, sem rotina
+///    nova — e uma ficha com CPF e RG nao fica num link que qualquer um abra.
+///
+/// O custo, assumido: o backup cresce. Por isso o teto de 5 MB por arquivo.
+///
+/// O CONTEUDO MORA EM TABELA PROPRIA, separada da ficha, e isso importa: um
+/// `include: { ficha: true }` numa lista de clientes nunca puxa megabytes de
+/// PDF junto. Quem quer os bytes pede esta tabela, e so a rota de baixar pede.
+model AnexoDoCliente {
+  id        String  @id @default(uuid(7))
+  clienteId String  @map("cliente_id")
+  cliente   Cliente @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+
+  /// O nome do arquivo como a pessoa mandou, so para a tela mostrar e para o
+  /// navegador salvar com ele.
+  nomeArquivo String @map("nome_arquivo")
+  /// Em bytes. O banco confere que bate com o tamanho real do conteudo —
+  /// um numero que mente faria a tela prometer um arquivo de outro tamanho.
+  tamanho     Int
+  conteudo    Bytes
+
+  /// O nome de quem enviou, GRAVADO: o usuario pode ser desligado depois, e
+  /// "alguem anexou isto" nao serve de evidencia. Mesma regra do historico.
+  enviadoPorNome String?  @map("enviado_por_nome")
+  enviadoEm      DateTime @default(now()) @map("enviado_em") @db.Timestamptz(3)
+
+  @@index([clienteId, enviadoEm])
+  @@map("anexos_cliente")
 }
 
 /// Qual telefone pertence a qual cliente.

@@ -12,6 +12,7 @@ import {
   separarTelefone,
   sugerirJuncoes,
 } from "@/lib/clientes-painel";
+import { CAMPOS_DA_FICHA, salvarFicha } from "@/lib/ficha-do-cliente";
 
 import { operadorDaRequisicao } from "../operador";
 
@@ -41,6 +42,27 @@ export async function GET(requisicao: NextRequest): Promise<NextResponse> {
   return NextResponse.json({ clientes, sugestoes });
 }
 
+/**
+ * Os campos da ficha, todos opcionais.
+ *
+ * Montado a partir de `CAMPOS_DA_FICHA`, e nao escrito a mao: um campo novo no
+ * tipo entra aqui sozinho. Escrito a mao, o campo faltando seria DESCARTADO em
+ * silencio pelo zod — a tela mostraria "salvo" e o dado nunca chegaria no
+ * banco.
+ *
+ * `nullable` porque a tela manda vazio para APAGAR um campo.
+ */
+const Ficha = z.object(
+  Object.fromEntries(
+    CAMPOS_DA_FICHA.map((campo) => [campo, z.string().nullish()]),
+  ) as Record<(typeof CAMPOS_DA_FICHA)[number], z.ZodOptional<z.ZodNullable<z.ZodString>>>,
+);
+
+/** Cadastro que não existe é 404; o resto é regra de negócio. */
+function statusDaFalha(codigo: string): number {
+  return codigo === "NAO_ENCONTRADO" ? 404 : 422;
+}
+
 const Acao = z.discriminatedUnion("acao", [
   z.object({
     acao: z.literal("renomear"),
@@ -64,6 +86,11 @@ const Acao = z.discriminatedUnion("acao", [
     empresaId: z.string().min(1).nullish(),
   }),
   z.object({
+    acao: z.literal("ficha"),
+    id: z.string().min(1),
+    ficha: Ficha,
+  }),
+  z.object({
     acao: z.literal("separar"),
     telefone: z.string().min(1),
     nome: z.string().min(1, "Informe o nome do cadastro novo."),
@@ -71,11 +98,14 @@ const Acao = z.discriminatedUnion("acao", [
 ]);
 
 /**
- * POST — as quatro acoes do painel.
+ * POST — as acoes do painel.
  *
- * Numa rota so, com a acao no corpo, porque as quatro mexem no mesmo
- * conjunto de cadastros e a tela recarrega a lista inteira depois de
- * qualquer uma delas.
+ * Numa rota so, com a acao no corpo, porque todas mexem no mesmo conjunto de
+ * cadastros e a tela recarrega a lista inteira depois de qualquer uma delas.
+ *
+ * O PDF NAO VEM POR AQUI: arquivo exige multipart, e misturar os dois faria
+ * esta rota ter de adivinhar o formato do corpo a cada pedido. Ele tem rota
+ * propria, em "[id]/anexos".
  */
 export async function POST(requisicao: NextRequest): Promise<NextResponse> {
   if (!(await operadorDaRequisicao(requisicao))) {
@@ -109,6 +139,13 @@ export async function POST(requisicao: NextRequest): Promise<NextResponse> {
     return feito.ok
       ? NextResponse.json({ mensagem: "Empresa do cliente atualizada." })
       : respostaErro(422, feito.falha.motivo, feito.falha.codigo);
+  }
+
+  if (pedido.acao === "ficha") {
+    const feito = await salvarFicha(pedido.id, pedido.ficha);
+    return feito.ok
+      ? NextResponse.json({ ficha: feito.dados.ficha, mensagem: "Ficha salva." })
+      : respostaErro(statusDaFalha(feito.falha.codigo), feito.falha.motivo, feito.falha.codigo);
   }
 
   if (pedido.acao === "juntar") {
