@@ -3385,3 +3385,241 @@ A última palavra dele sobre isso foi *"ainda deixa pendente"*, e o push de hoje
 botão. **Foi decisão de levar tudo**, dita por ele — não descuido. Fica registrado para
 quem procurar: se ele não quiser, tirar é só esconder a ação; o valor dispensado nunca
 foi apagado do banco, então nada se perde.
+
+### Os três pedidos do dono de 16/12/2026 (construídos na prévia)
+
+> Vieram em três áudios e duas fotos da ficha de papel. Nada foi para o oficial ainda:
+> está tudo na branch `previa`, **sem push**, esperando o Luã olhar.
+
+#### 1. O extrato geral do empório, e o que mais vendeu
+
+- **O problema:** em Movimentos, o extrato só aparecia **depois** de escolher um produto,
+  e mostrava só aquele. Palavra do dono: *"o dono pediu para que, nessa parte de
+  Movimentos, aparecesse também o extrato geral de todos os produtos... Seria interessante
+  ter uma métrica de quais produtos mais vendem... Faz em ordem decrescente mesmo."*
+- Agora há **duas listas**: "Tudo que mexeu no estoque" (fixa, sempre visível, os 100
+  movimentos mais recentes de todos os produtos) e o extrato do produto escolhido, que
+  continua como era.
+- **O CAIXA NÃO CONHECE PRODUTO, e é por isso que o ranking não sai dele.** O empório
+  entra no financeiro como **uma linha por dia e por forma de pagamento** — foi decisão da
+  Parte B da Fase 16, para 150 barrinhas não afogarem as 20 contas de verdade. O detalhe
+  item a item só existe nos **consumos**, e é de lá que o painel soma.
+- **"O que mais vendeu" e "quanto entrou no caixa" são números diferentes, de propósito.**
+  O consumo `NA_MENSALIDADE` é venda, mas não está no caixa (vai no demonstrativo). Montar
+  o ranking em cima do caixa erraria o mais vendido. Por isso a fatia de cada produto traz
+  os dois valores separados, e o da forma "na hora" **bate exatamente** com a fatia
+  "Empório" das entradas por categoria — há teste.
+- **A ORDEM É POR QUANTIDADE, não por dinheiro** (foi o que ele pediu). O desempate é pelo
+  valor e depois pelo nome, para a lista não trocar de ordem sozinha entre dois produtos
+  empatados.
+- **O LADO DO "SAIU" POR PRODUTO NÃO EXISTE, e isso é consequência de uma decisão antiga,
+  não esquecimento.** A reposição registra **só a quantidade**, nunca o custo (decisão do
+  dono de 12/11/2026, com a consequência já escrita aqui: *"o sistema controla o estoque
+  mas não sabe a margem do empório"*). Então o sistema **não sabe quanto a Mult pagou**.
+  Escolha do Luã em 16/12: *"só o lado da entrada, por enquanto"* — o painel mostra o que
+  cada produto **trouxe**, e a tela diz por escrito por que o custo não aparece. Ninguém
+  digita nada a mais.
+- **Cortesia aparece como "cortesia", não como "R$ 0,00"**: os doze botões da máquina de
+  café são de graça e existem porque a máquina conta o consumo.
+- A barra do gráfico mede **quantidade** (senão ela deixaria de ser decrescente), e o valor
+  vai escrito ao lado — mesma regra de todo gráfico do projeto.
+- Migração: só um índice novo (`movimentos_estoque_criado_em_idx`). O índice que já havia
+  é `(produto, data)` e **não serve** para uma lista sem filtro ordenada por data.
+- 13 testes. Commit `20efe7d`.
+
+#### 2. A ficha cadastral da EMPRESA, o cartão e o filtro de telefones
+
+- **O que ele viu:** *"na parte ali de empresas: hoje não existe um filtro naquela parte de
+  qual empresa é cada telefone... Tem que ter o botão de editar, que, ao editar, eu consigo
+  mudar o nome, de renomear de fato, e conseguir colocar outras informações da empresa."*
+- **A ficha veio das FOTOS do formulário de papel** que a equipe preenche hoje: razão
+  social, CNPJ, inscrição estadual, endereço, quem assina (com CPF, RG, nacionalidade,
+  estado civil e o endereço dele) e os contatos.
+- **TABELA SEPARADA (`fichas_empresa`), e esta é a decisão central.** Um `findMany()` do
+  Prisma **sem `select` devolve todas as colunas escalares, mas NENHUMA relação**. Morando
+  em `empresas`, bastaria um descuido futuro em qualquer consulta para o CPF e o RG de quem
+  assina saírem na **lista pública de mensalistas do site**. Há teste conferindo que a rota
+  pública devolve exatamente `["id","nome"]`.
+- **Os documentos são guardados SÓ COM OS DÍGITOS.** Quem escreve a pontuação é a tela
+  (`cnpjVisivel`, `cpfVisivel`, `cepVisivel`). Guardando o enfeite, o mesmo CNPJ digitado
+  com e sem ponto viraria dois.
+- **CNPJ e CPF têm os dígitos de controle conferidos** (`src/lib/documentos.ts`, módulo
+  puro). Documento errado **não dá erro em lugar nenhum**: vai para o contrato e para a
+  nota fiscal, e quem descobre é a contabilidade meses depois. O **RG fica de fora de
+  propósito** — cada estado emite o dele num formato, e uma regra aqui recusaria documento
+  que existe.
+- **O nome e a ficha são gravados na MESMA transação.** Em dois pedidos, um nome repetido
+  recusado depois da ficha gravada deixaria metade salva. Há teste.
+- **Vazio APAGA, ausente FICA** — o contrário da regra do "preço especial por hora", e de
+  propósito: lá o campo vinha em branco por descuido e apagá-lo tiraria um preço negociado;
+  aqui o formulário manda sempre o que está na tela, e apagar um CNPJ digitado errado
+  precisa ser possível.
+- **O CARTÃO DA EMPRESA mostra o contrato de mensalista, mas o VALOR só para quem tem o
+  Financeiro.** Esta tela é Configurações, aberta a quem não vê o Financeiro — e valor de
+  contrato é dinheiro. Quem não tem acesso vê **que** a empresa é mensalista, de qual espaço
+  e com quantas horas inclusas, e lê **"valor não exibido"** no lugar do número: um buraco
+  faria a pessoa achar que o contrato está incompleto. **Quem decide é o servidor** — ele
+  nem manda o número. Há teste comparando um cookie de chefe com um de recepção.
+- **O valor é LIDO do contrato, nunca gravado de novo na empresa.** O próprio dono notou a
+  sobreposição: *"tudo bem que ele já tem esse botão de cadastrar os mensalistas, mas
+  empresas cadastradas é meio que os mensalistas"*. Dois lugares com o mesmo valor é como
+  começam dois números que discordam.
+- **O filtro de telefones abre em "Sem empresa"**, que é a lista de trabalho — era
+  exatamente a reclamação (*"hoje está tudo bagunçado: mostra ali quem está atribuído, quem
+  não está"*). "Todos (N)" fica ao lado.
+- 22 testes (11 dos documentos, 11 da ficha). Commit `9ee0812`.
+
+#### 3. A ficha cadastral da PESSOA, o PDF anexado e o cartão que vira
+
+- **O pedido:** *"os clientes precisam ter um cartão de cliente, que seria um cartão que
+  mostra todas as informações do cliente. É como se fosse uma ficha cadastral... também ter
+  a possibilidade de enviar o anexo do PDF desse cadastro... tem que ser possível baixar o
+  PDF também depois de anexar, se quiser. Vai que perde o PDF no computador."*
+- **A ficha de papel tem DUAS versões** — uma de empresa e uma de pessoa física —, e o Luã
+  escolheu fazer **as duas, cada uma com a sua**. A de empresa é a do item 2; esta é
+  `fichas_cliente`: CPF, RG, nacionalidade, estado civil, profissão, contatos e endereço.
+  Mesma razão de ser tabela separada: ela guarda documento.
+- **"PROFISSÃO" AQUI NÃO É A ÁREA DE ATUAÇÃO.** São duas coisas com o mesmo nome: esta é o
+  ofício escrito no papel (advogado, contador) e vive no cadastro da pessoa; a outra é
+  `reservas.profissao_id`, perguntada em **cada reserva**, e é a que alimenta o relatório.
+  Misturar faria o relatório mudar sozinho quando alguém corrigisse um cadastro. Há teste
+  provando que mexer numa não mexe na outra.
+
+##### O PDF FICA NO BANCO (decisão do Luã, 16/12/2026)
+Entre as três opções, ele escolheu o banco, e as razões ficam registradas:
+- as credenciais do **Cloudinary estão VAZIAS na prévia de propósito** (para a prévia não
+  apagar foto de verdade do site). O anexo simplesmente **não funcionaria justamente onde o
+  dono confere**;
+- o módulo de Cloudinary daqui só sabe mandar **imagem** (`image/upload`);
+- no banco, o arquivo **entra no backup diário** junto com o resto, sem rotina nova — e uma
+  ficha com CPF e RG não fica num link que qualquer um abra.
+- **O custo, assumido:** o backup cresce. Hoje ele tem 95 KB; com 20 fichas de 2 MB iria a
+  uns 40 MB. Por isso o **teto de 5 MB por arquivo e 5 arquivos por cliente**, com trava no
+  banco.
+- **O CONTEÚDO MORA EM TABELA PRÓPRIA** (`anexos_cliente`), separada da ficha: um
+  `include` da ficha numa lista de clientes **nunca** puxa megabytes de PDF junto.
+
+##### Os cuidados que custaram atenção
+- **O tipo do arquivo é conferido PELO CONTEÚDO** (os quatro bytes `%PDF`), e não pelo
+  `Content-Type`, que é escrito por quem envia. Uma foto renomeada para `.pdf` passaria pela
+  conferência de nome e **o arquivo guardado não abriria depois**, sem erro nenhum na hora
+  de enviar.
+- **Baixar e apagar exigem o CLIENTE junto do id do anexo.** O id é sequencial no tempo
+  (uuid v7): adivinhar um vizinho não é difícil, e sem essa conferência bastaria o id para
+  pegar o PDF de outra pessoa. Há teste.
+- **O banco confere que o tamanho declarado bate com os bytes gravados**
+  (`octet_length(conteudo) = tamanho`). Sem isso, a tela prometeria "2 MB" num arquivo de
+  10 KB e ninguém descobriria olhando.
+- **O download manda `Cache-Control: no-store`**: tem CPF e RG dentro.
+- O nome de quem anexou vai **gravado na linha**, lido do banco — nunca de um campo do
+  formulário, que permitiria apontar a evidência para outra pessoa.
+
+##### O CARTÃO QUE VIRA
+- Pedido dele: *"pode até fazer uma animaçãozinha 3D desse cartão, que, na hora que você
+  clica no cliente, ele vai virar o cartãozinho e aí mostra o pop-up das informações."*
+- **CSS puro, sem biblioteca** — a stack não tem nenhuma de animação e um giro de 180 graus
+  são três propriedades. Mesma decisão dos gráficos em SVG.
+- **As duas faces ficam na MESMA CÉLULA DE GRADE**, e não posicionadas uma por cima da
+  outra: assim a altura do cartão acompanha a face maior e nada é cortado. Com
+  posicionamento absoluto seria preciso fixar uma altura, e a ficha de catorze campos não
+  cabe numa altura fixa.
+- **Quem pediu menos movimento não vê o giro** (`prefers-reduced-motion`): a troca
+  acontece na hora. Giro de 180 graus é exatamente o tipo de animação que causa enjoo, e a
+  recepção usa esta tela o dia todo.
+- **A face escondida sai do caminho do teclado** (`visibility: hidden`). Sem isso o Tab
+  entraria nos botões do outro lado do cartão, que ninguém está vendo.
+- **Virar é LER, abrir o formulário é ESCREVER.** São estados diferentes: um cartão que já
+  abrisse em modo de edição faria a equipe salvar sem querer. E fechar o formulário **joga
+  fora** o que foi digitado, de propósito — guardado, o texto abandonado reapareceria
+  depois, parecendo salvo.
+- 25 testes. Commit `44a5e21`.
+
+#### 4. A tela de clientes virou AGRUPADA POR EMPRESA
+
+- **O pedido, e o diagnóstico junto:** *"seria muito mais interessante, nessa parte de
+  clientes, mostrar as empresas cadastradas já no sistema. Ao clicar na empresa dentro
+  disso, abra uma aba com todos os números, cada um inserido nessa empresa, com botão de
+  adicionar novo número... Pode ter o botão de juntar e tal, mas não sei se vai ficar muito
+  legal. A gente tem que pensar junto comigo numa alternativa melhor que fique menos
+  confuso, porque as atendentes estão ficando muito confusas com isso."*
+
+##### POR QUE ELAS SE CONFUNDIAM — e é a causa, não o sintoma
+A lista misturava **duas operações que parecem a mesma e não são**:
+
+| | o que é | frequência | se errar |
+|---|---|---|---|
+| **pôr na mesma empresa** | pessoas DIFERENTES, mesma conta | todo dia | reversível, inofensivo |
+| **juntar cadastros** | a MESMA pessoa, dois telefones | raro | **apaga quem reservou o quê** |
+
+Juntar duas pessoas da mesma empresa **apaga quem reservou o quê** — e ninguém reclamaria,
+porque o total da empresa continuaria certo. Ficando lado a lado, com nomes parecidos, era
+previsível que a equipe usasse um no lugar do outro.
+
+**A alternativa construída:** a tela abre pelo **agrupamento por empresa** (o caso de todo
+dia), e o juntar foi para o **fim**, numa seção chamada *"A mesma pessoa cadastrada duas
+vezes?"*, com o aviso de quando **não** usar e o botão escrito *"É a mesma pessoa — juntar
+Fulano"*. A separação é física e a linguagem diz o que cada coisa faz.
+
+##### Os três blocos
+- **Por empresa** — cada empresa abre e mostra quem está dentro, com *"Adicionar pessoa"*;
+- **Sem empresa** — o *"mapeamento de pendentes"* que ele citou. O texto diz que **isso não
+  é erro**: a maior parte dos clientes é de passagem mesmo. Sem a frase, a equipe tentaria
+  esvaziar a lista pondo gente em empresa que não é dela;
+- **A mesma pessoa cadastrada duas vezes?** — as sugestões e o juntar.
+
+Os grupos nascem **fechados** (era a reclamação: rolar a página procurando quem é de quem) e
+**abrem sozinhos quando há busca** — escondido atrás de um clique, o resultado pareceria que
+não achou nada.
+
+##### A busca que acrescenta alguém
+- **É a MESMA rota da busca do balcão.** A pergunta é a mesma — "quem é esta pessoa?" —, e
+  duas buscas diferentes para a mesma pergunta acabariam achando coisas diferentes. O número
+  entra em qualquer formato (`99604`, `(14) 99604-0233`, `+5514996040233`); quem normaliza é
+  o servidor.
+- **A PESSOA QUE JÁ ESTÁ EM OUTRA EMPRESA APARECE, com o aviso de onde está e de que vai
+  mudar.** Era o erro fácil de cometer aqui: escondendo-a, a equipe acharia que o sistema
+  perdeu o cliente; mostrando-a sem o aviso, mudaria alguém de empresa sem perceber — e as
+  horas passadas dele iriam para a fatura errada, **caladas**.
+- **Erro de rede não vira "nada encontrado"** (defeito já anotado em outras buscas do
+  sistema): a equipe acharia que o cliente não existe e cadastraria outro.
+
+##### A EMPRESA DESLIGADA APARECE NO AGRUPAMENTO
+Sem ela, quem trabalha numa empresa que saiu do coworking cairia em **"sem empresa"**, e a
+equipe poria a pessoa noutra empresa achando que ela não tinha nenhuma. No seletor ela não
+é **escolhível**, mas aparece quando já é a atual — senão o campo mostraria "sem empresa"
+para quem tem uma.
+
+##### A lista de empresas desta tela é ENXUTA de propósito
+`empresasParaAgrupar()` devolve **id, nome e ativa, e mais nada**. Usar `listarEmpresas`
+levaria junto a **ficha cadastral, com o CPF e o RG de quem assina o contrato**, para uma
+tela que só precisa do nome. Documento não deve viajar para onde ninguém vai usá-lo. Há
+teste procurando os documentos dentro da resposta.
+
+##### Detalhes de estrutura que valem lembrar
+- As regras puras de agrupar foram para **`clientes-agrupados.ts`, sem JSX**: o Vitest **não
+  consegue abrir `.tsx`** neste projeto (o Next exige `jsx: "preserve"`), e errar qualquer
+  uma delas **não dá erro** — só deixa gente no grupo errado na tela. Mesma razão de
+  `metadados.ts` e `manifesto.ts`.
+- `blocos-de-clientes.tsx` existe para **quebrar um ciclo de importação**: `LinhaDoCliente`
+  usa o seletor de empresa, e os blocos usam `LinhaDoCliente`. Juntos, os dois arquivos se
+  importariam em círculo — que é justamente o jeito de um deles chegar vazio na hora de
+  rodar (mesma armadilha já registrada em `DESCRICAO_DO_SITE`).
+- O formulário de ficha é **compartilhado** entre a empresa e a pessoa
+  (`campos-em-blocos.tsx`), genérico na chave do campo: escrever um nome de campo que não
+  existe vira **erro de compilação**. Escrito duas vezes, uma correção de acessibilidade ou
+  de limite de texto seria feita só num dos lados.
+- 14 testes. Commit `b895440`.
+
+#### Uma armadilha de limpeza de teste que NÃO aconteceu, e por quê
+As duas tabelas novas apontam para `clientes` com **`ON DELETE CASCADE`**, e por isso elas
+**não** quebraram a limpeza de "clientes órfãos" dos nove arquivos de teste — diferente de
+`consumos_emporio`, `demonstrativos`, `lancamentos` e `contratos_mensais`, que são
+`RESTRICT` e precisaram entrar no `none`. **A regra fica mais precisa:** tabela nova que
+aponte para `clientes` em RESTRICT precisa entrar na lista; em CASCADE, não.
+
+#### O que falta, e o que está esperando o Luã
+- **Nada foi para o oficial nem para o remoto.** Os quatro commits (`20efe7d`, `9ee0812`,
+  `44a5e21`, `b895440`) estão só na `previa` local. Três deles trazem **migração** — todas
+  só acrescentam (um índice e três tabelas vazias), nenhuma religa linha existente.
+- **Falta o Luã colar o CNPJ da Mult** em Configurações → Mensagens: a chave Pix continua em
+  branco em produção desde o deploy do cancelamento cobrado.
