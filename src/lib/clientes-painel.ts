@@ -41,6 +41,15 @@ export type ClienteDoPainel = {
   horas: number;
   /** "AAAA-MM-DD" da reserva mais recente, ou null para cadastro sem reserva. */
   ultimaReserva: string | null;
+  /**
+   * A empresa em que esta pessoa trabalha, quando ha uma.
+   *
+   * E o que faz a tela agrupar por empresa, que foi como o dono pediu em
+   * 16/12/2026. Desligada tambem vem: sem ela, quem esta numa empresa que saiu
+   * do coworking sumiria do agrupamento e pareceria "sem empresa" — e a equipe
+   * tiraria o vinculo achando que nunca houve um.
+   */
+  empresa: { id: string; nome: string; ativa: boolean } | null;
   /** A ficha cadastral, ou null para quem ainda nao tem nenhuma preenchida. */
   ficha: FichaDoCliente | null;
   /** Os PDFs guardados, SEM os bytes. */
@@ -73,6 +82,7 @@ export async function listarClientes(): Promise<ClienteDoPainel[]> {
         nome: true,
         ativo: true,
         telefones: { select: { telefone: true }, orderBy: { criadoEm: "asc" } },
+        empresa: { select: { id: true, nome: true, ativa: true } },
         // A ficha nao carrega byte nenhum, e os anexos vem sem o conteudo:
         // `conteudo` NAO esta nesta lista de proposito.
         ficha: { select: SELECT_DA_FICHA },
@@ -125,6 +135,7 @@ export async function listarClientes(): Promise<ClienteDoPainel[]> {
       reservas: dados?.reservas ?? 0,
       horas: Math.round(((dados?.minutos ?? 0) / 60) * 10) / 10,
       ultimaReserva: dados?.ultima.toISOString().slice(0, 10) ?? null,
+      empresa: cliente.empresa,
       ficha: fichaParaTela(cliente.ficha),
       anexos: cliente.anexos.map(anexoParaTela),
     };

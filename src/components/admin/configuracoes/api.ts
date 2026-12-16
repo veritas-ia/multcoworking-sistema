@@ -674,6 +674,8 @@ export type ClienteDoPainel = {
   reservas: number;
   horas: number;
   ultimaReserva: string | null;
+  /** A empresa desta pessoa. Vem mesmo DESLIGADA, para o vínculo não sumir. */
+  empresa: { id: string; nome: string; ativa: boolean } | null;
   /** NULA = a ficha nunca foi preenchida. */
   ficha: FichaDoCliente | null;
   anexos: AnexoDoCliente[];
@@ -684,12 +686,44 @@ export type SugestaoDeJuncao = {
   clientes: { id: string; nome: string; reservas: number }[];
 };
 
+/** Uma empresa, só o que a tela de clientes precisa para agrupar. */
+export type EmpresaParaAgrupar = { id: string; nome: string; ativa: boolean };
+
 export function buscarCadastroDeClientes(sinal?: AbortSignal): Promise<{
   clientes: ClienteDoPainel[];
   sugestoes: SugestaoDeJuncao[];
+  empresas: EmpresaParaAgrupar[];
 }> {
   return pedir("/api/admin/cadastro-clientes", { signal: sinal });
 }
+
+/**
+ * Procura um cliente CADASTRADO, pelo nome ou por um pedaço do telefone.
+ *
+ * Usa a mesma rota da busca do balcão, e isto é de propósito: a pergunta é a
+ * mesma — "quem é esta pessoa?" —, e duas buscas diferentes para a mesma
+ * pergunta acabariam achando coisas diferentes.
+ *
+ * O número entra em QUALQUER formato: "99604", "(14) 99604-0233",
+ * "+5514996040233". Quem normaliza é o servidor.
+ */
+export function procurarClienteCadastrado(
+  termo: string,
+  sinal?: AbortSignal,
+): Promise<{ clientes: ClienteParaVincular[] }> {
+  return pedir(`/api/admin/clientes?q=${encodeURIComponent(termo)}`, { signal: sinal });
+}
+
+/** O que a busca devolve, para a tela mostrar antes de vincular. */
+export type ClienteParaVincular = {
+  id: string;
+  nome: string;
+  telefones: string[];
+  outrosNomes: string[];
+  reservas: number;
+  ultimaReserva: string | null;
+  empresa: { id: string; nome: string } | null;
+};
 
 export function renomearCliente(id: string, nome: string): Promise<{ mensagem: string }> {
   return pedir("/api/admin/cadastro-clientes", {

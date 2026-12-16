@@ -603,6 +603,27 @@ export async function listarEmpresasParaEscolher(): Promise<EmpresaParaEscolher[
 }
 
 /**
+ * As empresas para AGRUPAR os clientes na tela de cadastro.
+ *
+ * Lista enxuta de proposito: id, nome e se esta ligada, e MAIS NADA. Usar
+ * `listarEmpresas` aqui levaria junto a ficha cadastral — com o CPF e o RG de
+ * quem assina o contrato — para uma tela que so precisa do nome. Documento nao
+ * deve viajar para onde ninguem vai usa-lo.
+ *
+ * A DESLIGADA TAMBEM VEM: quem trabalha numa empresa que saiu do coworking
+ * continua vinculado, e sem ela essa pessoa cairia em "sem empresa" na tela. A
+ * equipe tiraria o vinculo achando que nunca houve um.
+ */
+export async function empresasParaAgrupar(): Promise<
+  { id: string; nome: string; ativa: boolean }[]
+> {
+  return prisma.empresa.findMany({
+    orderBy: [{ ativa: "desc" }, { nome: "asc" }],
+    select: { id: true, nome: true, ativa: true },
+  });
+}
+
+/**
  * A empresa que ja esta ligada a este telefone, para o campo nascer escolhido.
  *
  * Primeiro procura a ULTIMA RESERVA deste numero que tinha empresa: e a

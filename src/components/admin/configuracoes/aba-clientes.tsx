@@ -4,37 +4,63 @@ import { useCallback, useEffect, useState } from "react";
 
 import { ErroDaApi } from "@/components/reserva/api";
 import { AvisoDeErro, Carregando } from "@/components/ui/avisos";
-import { Botao } from "@/components/ui/botao";
 import { Campo } from "@/components/ui/campo";
 
 import {
   buscarCadastroDeClientes,
-  juntarClientes,
-  ligarOuDesligarCliente,
-  renomearCliente,
-  separarTelefone,
   type ClienteDoPainel,
+  type EmpresaParaAgrupar,
   type SugestaoDeJuncao,
 } from "./api";
-import { CartaoDoCliente } from "./cartao-do-cliente";
-import { CaixaInformativa, Secao } from "./pecas";
+import { BlocoPorEmpresa, BlocoSemEmpresa } from "./blocos-de-clientes";
+import { semEmpresa } from "./clientes-agrupados";
+import { BlocoDeJuncao } from "./juncao-de-clientes";
+import type { ComAviso } from "./linha-do-cliente";
+import { CaixaInformativa } from "./pecas";
 
 function mensagemDe(erro: unknown, padrao: string): string {
   return erro instanceof ErroDaApi ? erro.message : padrao;
 }
 
+function semAcento(texto: string): string {
+  return texto
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase();
+}
+
+/** Procurar acha pelo nome oficial, pelos nomes das reservas e pelo telefone. */
+function bate(cliente: ClienteDoPainel, alvo: string): boolean {
+  return [cliente.nome, ...cliente.nomesNasReservas, ...cliente.telefones].some((texto) =>
+    semAcento(texto).includes(alvo),
+  );
+}
+
 /**
- * CADASTRO DE CLIENTES (Fase 14, parte B).
+ * CADASTRO DE CLIENTES.
  *
- * A migracao acerta sozinha os nomes escritos de varios jeitos no MESMO
- * telefone. O que ela nao tem como saber e que o "Rafael dos Passos" de um
- * numero e o "Rafael Passos" de OUTRO numero sao a mesma pessoa. Ninguem tem
- * — so a equipe. E para isso que esta tela existe.
+ * A TELA MUDOU DE FORMA EM 16/12/2026, a pedido do dono do coworking:
+ * *"seria muito mais interessante, nessa parte de clientes, mostrar as empresas
+ * cadastradas já no sistema. Ao clicar na empresa dentro disso, abra uma aba com
+ * todos os números... as atendentes estão ficando muito confusas com isso."*
  *
- * O sistema SUGERE e nunca junta sozinho.
+ * POR QUE ELAS SE CONFUNDIAM, e é o que esta tela separa: a lista misturava
+ * DUAS operações que parecem a mesma e não são.
+ *
+ *  - **pôr na mesma empresa** é o caso de todo dia: o Matheus e o Vinícius são
+ *    DUAS pessoas da Toca, e é o vínculo da empresa que faz a fatura cobrir as
+ *    horas dos dois. Reversível, inofensivo;
+ *  - **juntar cadastros** é o caso raro: a MESMA pessoa cadastrada duas vezes,
+ *    com dois telefones. Junta as reservas num cadastro só e apaga o outro.
+ *
+ * Juntar duas pessoas da mesma empresa apaga quem reservou o quê — e ninguém
+ * reclamaria, porque o total da empresa continuaria certo. Por isso a tela abre
+ * pelo agrupamento por empresa, e o juntar foi para o fim, com nome que diz o
+ * que ele é e o aviso de quando NÃO usar.
  */
 export function AbaDeClientes() {
   const [clientes, setClientes] = useState<ClienteDoPainel[] | null>(null);
+  const [empresas, setEmpresas] = useState<EmpresaParaAgrupar[]>([]);
   const [sugestoes, setSugestoes] = useState<SugestaoDeJuncao[]>([]);
   const [erroAoCarregar, setErroAoCarregar] = useState<string | null>(null);
   const [erroDaAcao, setErroDaAcao] = useState<string | null>(null);
@@ -49,6 +75,7 @@ export function AbaDeClientes() {
       const resposta = await buscarCadastroDeClientes(sinal);
       setClientes(resposta.clientes);
       setSugestoes(resposta.sugestoes);
+      setEmpresas(resposta.empresas);
     } catch (erro) {
       if (sinal?.aborted) {
         return;
@@ -63,10 +90,7 @@ export function AbaDeClientes() {
     return () => controle.abort();
   }, [carregar]);
 
-  async function comAviso(
-    acao: () => Promise<string | void>,
-    padrao: string,
-  ): Promise<void> {
+  const comAviso: ComAviso = async (acao, padrao) => {
     setSalvando(true);
     setErroDaAcao(null);
     setRecado(null);
@@ -74,6 +98,7 @@ export function AbaDeClientes() {
     try {
       const dito = await acao();
       await carregar();
+
       if (dito) {
         setRecado(dito);
       }
@@ -82,7 +107,7 @@ export function AbaDeClientes() {
     } finally {
       setSalvando(false);
     }
-  }
+  };
 
   if (erroAoCarregar) {
     return <AvisoDeErro mensagem={erroAoCarregar} aoTentarDeNovo={() => void carregar()} />;
@@ -92,24 +117,9 @@ export function AbaDeClientes() {
     return <Carregando texto="Carregando os clientes…" />;
   }
 
-  const alvo = procurado
-    .trim()
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase();
-
-  const visiveis = alvo
-    ? clientes.filter((cliente) =>
-        [cliente.nome, ...cliente.nomesNasReservas, ...cliente.telefones].some(
-          (texto) =>
-            texto
-              .normalize("NFD")
-              .replace(/[̀-ͯ]/g, "")
-              .toLowerCase()
-              .includes(alvo),
-        ),
-      )
-    : clientes;
+  const alvo = semAcento(procurado.trim());
+  const visiveis = alvo ? clientes.filter((cliente) => bate(cliente, alvo)) : clientes;
+  const comuns = { salvando, comAviso, empresas, recarregar: () => carregar() };
 
   return (
     <div className="flex flex-col gap-4">
@@ -124,301 +134,68 @@ export function AbaDeClientes() {
         </p>
       ) : null}
 
-      {sugestoes.length > 0 ? (
-        <Secao
-          titulo="Parecem a mesma pessoa"
-          descricao="Cadastros com nome parecido em telefones diferentes. Confira antes: juntar errado soma o faturamento de um na conta do outro."
-        >
-          <ul className="flex flex-col gap-3">
-            {sugestoes.slice(0, 12).map((sugestao) => (
-              <Sugestao
-                key={sugestao.palavra}
-                sugestao={sugestao}
-                salvando={salvando}
-                comAviso={comAviso}
-              />
-            ))}
-          </ul>
-        </Secao>
-      ) : null}
+      <Campo
+        etiqueta="Procurar"
+        type="search"
+        value={procurado}
+        placeholder="Nome ou telefone"
+        autoComplete="off"
+        dica="Filtra os dois blocos abaixo. Procura também pelos nomes escritos nas reservas."
+        onChange={(evento) => setProcurado(evento.target.value)}
+      />
 
-      <Secao
-        titulo={`Clientes (${clientes.length})`}
-        descricao="O nome daqui é o que aparece no relatório. O nome escrito em cada reserva continua intocado."
-      >
-        <div className="flex flex-col gap-3">
-          <Campo
-            etiqueta="Procurar"
-            type="search"
-            value={procurado}
-            placeholder="Nome ou telefone"
-            autoComplete="off"
-            onChange={(evento) => setProcurado(evento.target.value)}
-          />
+      <BlocoPorEmpresa
+        empresas={empresas}
+        visiveis={visiveis}
+        procurando={alvo !== ""}
+        salvando={salvando}
+        comAviso={comAviso}
+        comuns={comuns}
+      />
 
-          {visiveis.length === 0 ? (
-            <p className="text-sm text-text-secondary">Nenhum cliente encontrado.</p>
-          ) : (
-            <ul className="flex flex-col gap-2">
-              {visiveis.map((cliente) => (
-                <LinhaDoCliente
-                  key={cliente.id}
-                  cliente={cliente}
-                  salvando={salvando}
-                  comAviso={comAviso}
-                  recarregar={() => carregar()}
-                />
-              ))}
-            </ul>
-          )}
-        </div>
-      </Secao>
+      <BlocoSemEmpresa
+        soltos={semEmpresa(visiveis)}
+        procurando={alvo !== ""}
+        comuns={comuns}
+      />
 
-      <CaixaInformativa titulo="O que cada ação faz">
-        <p>
-          <strong>Renomear</strong> troca o nome no relatório. As reservas
-          antigas <strong>não são tocadas</strong>: elas apontam para o cadastro
-          e não guardam o texto, então cliente que mudou de nome não vira dois.
-        </p>
-        <p>
-          <strong>Juntar</strong> é para a mesma pessoa com dois telefones. As
-          reservas e os números passam para o cadastro que você escolher
-          manter, e o outro deixa de existir — ele não guarda mais nada.
-        </p>
-        <p>
-          <strong>Separar</strong> desfaz: tira um telefone do cadastro e devolve
-          a ele um cadastro próprio, com as reservas daquele número. É o
-          conserto de quem foi juntado por engano.
-        </p>
-        <p>
-          <strong>Desligar</strong> é decisão sobre o futuro. O histórico fica
-          inteiro e o cliente continua no relatório. Excluir não existe — apagar
-          tiraria as horas dele do relatório em silêncio.
-        </p>
-      </CaixaInformativa>
+      <BlocoDeJuncao sugestoes={sugestoes} salvando={salvando} comAviso={comAviso} />
+
+      <ComoFunciona />
     </div>
   );
 }
 
-function Sugestao({
-  sugestao,
-  salvando,
-  comAviso,
-}: {
-  sugestao: SugestaoDeJuncao;
-  salvando: boolean;
-  comAviso: (acao: () => Promise<string | void>, padrao: string) => Promise<void>;
-}) {
-  // Quem FICA. Começa no que tem mais reservas, que costuma ser o cadastro
-  // principal — mas a escolha é sempre da equipe.
-  const maisUsado = [...sugestao.clientes].sort((a, b) => b.reservas - a.reservas)[0];
-  const [principalId, setPrincipalId] = useState(maisUsado?.id ?? "");
-
-  const outros = sugestao.clientes.filter((cliente) => cliente.id !== principalId);
-
+/** A explicação das cinco ações, uma por parágrafo. */
+function ComoFunciona() {
   return (
-    <li className="flex flex-col gap-2 rounded-lg border border-border bg-bg-primary p-3">
-      <p className="text-sm text-text-secondary">
-        Todos têm <strong className="text-text-primary">{sugestao.palavra}</strong> no
-        nome:
+    <CaixaInformativa titulo="O que cada ação faz">
+      <p>
+        <strong>Empresa</strong> diz onde a pessoa trabalha. É o que junta gente
+        diferente numa fatura só, e <strong>não toca em reserva nenhuma</strong>:
+        o vínculo é lido na hora de montar o documento, então vincular traz as
+        reservas passadas junto e desvincular as tira.
       </p>
-
-      <ul className="flex flex-col gap-1">
-        {sugestao.clientes.map((cliente) => (
-          <li key={cliente.id}>
-            <label className="flex items-center gap-2 text-sm text-text-primary">
-              <input
-                type="radio"
-                name={`principal-${sugestao.palavra}`}
-                checked={cliente.id === principalId}
-                onChange={() => setPrincipalId(cliente.id)}
-                className="size-4"
-              />
-              <span className="font-semibold">{cliente.nome}</span>
-              <span className="text-text-secondary">
-                {cliente.reservas} {cliente.reservas === 1 ? "reserva" : "reservas"}
-              </span>
-            </label>
-          </li>
-        ))}
-      </ul>
-
-      <p className="text-sm text-text-secondary">
-        O escolhido fica com tudo. {outros.length}{" "}
-        {outros.length === 1 ? "cadastro some" : "cadastros somem"}.
+      <p>
+        <strong>Renomear</strong> troca o nome no relatório. As reservas antigas{" "}
+        <strong>não são tocadas</strong>: elas apontam para o cadastro e não
+        guardam o texto, então cliente que mudou de nome não vira dois.
       </p>
-
-      <Botao
-        largura="conteudo"
-        disabled={salvando || !principalId || outros.length === 0}
-        onClick={() =>
-          void comAviso(async () => {
-            let reservas = 0;
-            // Um pedido por cadastro absorvido: a rota junta dois por vez, e
-            // assim uma falha no meio não deixa metade do grupo pendurada
-            // sem ninguém saber quais entraram.
-            for (const outro of outros) {
-              const feito = await juntarClientes(principalId, outro.id);
-              reservas += feito.juncao.reservas;
-            }
-            return `Juntado. ${reservas} ${reservas === 1 ? "reserva mudou" : "reservas mudaram"} de cadastro.`;
-          }, "Não foi possível juntar os cadastros.")
-        }
-      >
-        Juntar no escolhido
-      </Botao>
-    </li>
+      <p>
+        <strong>Juntar</strong> é para a mesma pessoa com dois telefones. As
+        reservas e os números passam para o cadastro que você escolher manter, e
+        o outro deixa de existir — ele não guarda mais nada.
+      </p>
+      <p>
+        <strong>Separar</strong> desfaz: tira um telefone do cadastro e devolve a
+        ele um cadastro próprio, com as reservas daquele número. É o conserto de
+        quem foi juntado por engano.
+      </p>
+      <p>
+        <strong>Desligar</strong> é decisão sobre o futuro. O histórico fica
+        inteiro e o cliente continua no relatório. Excluir não existe — apagar
+        tiraria as horas dele do relatório em silêncio.
+      </p>
+    </CaixaInformativa>
   );
-}
-
-type PropsDaLinha = {
-  cliente: ClienteDoPainel;
-  salvando: boolean;
-  comAviso: (acao: () => Promise<string | void>, padrao: string) => Promise<void>;
-  /** Recarrega a lista depois que a ficha ou um anexo muda. */
-  recarregar: () => Promise<void>;
-};
-
-function LinhaDoCliente({ cliente, salvando, comAviso, recarregar }: PropsDaLinha) {
-  const [nome, setNome] = useState(cliente.nome);
-  const [separando, setSeparando] = useState<string | null>(null);
-  const [nomeNovo, setNomeNovo] = useState("");
-
-  const mudou = nome.trim() !== cliente.nome;
-
-  return (
-    <li className="flex flex-col gap-2 rounded-lg border border-border bg-bg-primary p-3">
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="min-w-48 flex-1">
-          <Campo
-            etiqueta="Nome"
-            value={nome}
-            maxLength={120}
-            onChange={(evento) => setNome(evento.target.value)}
-          />
-        </div>
-
-        <Botao
-          largura="conteudo"
-          disabled={salvando || !mudou || nome.trim().length < 2}
-          onClick={() =>
-            void comAviso(
-              () => renomearCliente(cliente.id, nome).then(() => "Nome atualizado."),
-              "Não foi possível renomear.",
-            )
-          }
-        >
-          Renomear
-        </Botao>
-
-        <Botao
-          largura="conteudo"
-          aparencia="secundario"
-          disabled={salvando}
-          onClick={() =>
-            void comAviso(
-              () =>
-                ligarOuDesligarCliente(cliente.id, !cliente.ativo).then(
-                  (resposta) => resposta.mensagem,
-                ),
-              "Não foi possível mudar o cliente.",
-            )
-          }
-        >
-          {cliente.ativo ? "Desligar" : "Religar"}
-        </Botao>
-      </div>
-
-      <p className="text-sm text-text-secondary">
-        {cliente.telefones.length > 0
-          ? cliente.telefones.join(" · ")
-          : "sem telefone ligado"}
-        {cliente.ativo ? "" : " · (desligado)"}
-      </p>
-
-      {/* Os nomes usados nas reservas: é a variação que faz a equipe
-          reconhecer de quem é o cadastro. */}
-      {cliente.nomesNasReservas.length > 1 ? (
-        <p className="text-sm text-text-secondary">
-          nas reservas: {cliente.nomesNasReservas.join(" · ")}
-        </p>
-      ) : null}
-
-      <p className="text-sm text-text-secondary">
-        {cliente.horas} h · {cliente.reservas}{" "}
-        {cliente.reservas === 1 ? "reserva" : "reservas"}
-        {cliente.ultimaReserva ? ` · última em ${emDiaEMes(cliente.ultimaReserva)}` : ""}
-      </p>
-
-      {/* O CARTÃO DO CLIENTE: a ficha cadastral e os PDFs, pedido do dono em
-          16/12/2026. Fica fechado até alguém virar — a lista precisa continuar
-          sendo uma lista. */}
-      <CartaoDoCliente cliente={cliente} aoMudar={recarregar} />
-
-      {/* SEPARAR só aparece com dois ou mais números: tirar o único telefone
-          de um cadastro criaria uma cópia dele, sem resolver nada. */}
-      {cliente.telefones.length > 1 ? (
-        <div className="flex flex-col gap-2 border-t border-border pt-2">
-          {separando === null ? (
-            <div className="flex flex-wrap gap-2">
-              {cliente.telefones.map((telefone) => (
-                <Botao
-                  key={telefone}
-                  largura="conteudo"
-                  aparencia="texto"
-                  disabled={salvando}
-                  onClick={() => {
-                    setSeparando(telefone);
-                    setNomeNovo(cliente.nome);
-                  }}
-                >
-                  Separar {telefone}
-                </Botao>
-              ))}
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-end gap-2">
-              <div className="min-w-48 flex-1">
-                <Campo
-                  etiqueta={`Nome do cadastro novo para ${separando}`}
-                  value={nomeNovo}
-                  maxLength={120}
-                  onChange={(evento) => setNomeNovo(evento.target.value)}
-                  dica="As reservas desse número vão junto."
-                />
-              </div>
-              <Botao
-                largura="conteudo"
-                disabled={salvando || nomeNovo.trim().length < 2}
-                onClick={() =>
-                  void comAviso(async () => {
-                    const feito = await separarTelefone(separando, nomeNovo);
-                    setSeparando(null);
-                    return `Separado. ${feito.separacao.reservas} ${
-                      feito.separacao.reservas === 1 ? "reserva foi" : "reservas foram"
-                    } para o cadastro novo.`;
-                  }, "Não foi possível separar o telefone.")
-                }
-              >
-                Separar
-              </Botao>
-              <Botao
-                largura="conteudo"
-                aparencia="texto"
-                onClick={() => setSeparando(null)}
-              >
-                Cancelar
-              </Botao>
-            </div>
-          )}
-        </div>
-      ) : null}
-    </li>
-  );
-}
-
-/** "2026-11-09" -> "09/11". */
-function emDiaEMes(data: string): string {
-  const [, mes, dia] = data.split("-");
-  return `${dia}/${mes}`;
 }

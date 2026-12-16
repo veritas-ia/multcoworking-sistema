@@ -12,6 +12,7 @@ import {
   separarTelefone,
   sugerirJuncoes,
 } from "@/lib/clientes-painel";
+import { empresasParaAgrupar } from "@/lib/empresas";
 import { CAMPOS_DA_FICHA, salvarFicha } from "@/lib/ficha-do-cliente";
 
 import { operadorDaRequisicao } from "../operador";
@@ -34,12 +35,16 @@ export async function GET(requisicao: NextRequest): Promise<NextResponse> {
     return respostaErro(401, "Faça login no painel para continuar.", "SEM_SESSAO_ADMIN");
   }
 
-  const [clientes, sugestoes] = await Promise.all([
+  const [clientes, sugestoes, empresas] = await Promise.all([
     listarClientes(),
     sugerirJuncoes(),
+    // As empresas vem JUNTO, e nao num segundo pedido: a tela agrupa os
+    // clientes por empresa, entao sem elas ela nao desenha nada. Em dois
+    // pedidos, a lista piscaria sem agrupamento antes de se arrumar.
+    empresasParaAgrupar(),
   ]);
 
-  return NextResponse.json({ clientes, sugestoes });
+  return NextResponse.json({ clientes, sugestoes, empresas });
 }
 
 /**
