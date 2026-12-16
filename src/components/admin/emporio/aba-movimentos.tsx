@@ -7,23 +7,20 @@ import { AvisoDeErro, AvisoVazio, Carregando } from "@/components/ui/avisos";
 import { Botao } from "@/components/ui/botao";
 import { Campo } from "@/components/ui/campo";
 import { ErroDaApi } from "@/components/reserva/api";
-import { cn } from "@/lib/utils";
 
-import { buscarExtrato, buscarProdutos, lancarMovimento } from "./api";
+import {
+  buscarExtrato,
+  buscarExtratoGeral,
+  buscarProdutos,
+  lancarMovimento,
+} from "./api";
+import {
+  ExtratoDeTodos,
+  ExtratoDoProduto,
+  type MovimentoDoExtratoGeral,
+} from "./extrato";
 import { Escolha, Estoque, FotoDoProduto } from "./pecas";
-import type {
-  MovimentoNaLista,
-  ProdutoDoEmporio,
-  TipoMovimentoEstoque,
-} from "./tipos";
-
-/** O que cada movimento quer dizer, na língua da equipe. */
-const NOME_DO_TIPO: Record<TipoMovimentoEstoque, string> = {
-  REPOSICAO: "Chegou mercadoria",
-  VENDA: "Consumo lançado",
-  PERDA: "Perda",
-  AJUSTE: "Ajuste da contagem",
-};
+import type { MovimentoNaLista, ProdutoDoEmporio } from "./tipos";
 
 /** Só estes três entram à mão: VENDA nasce do lançamento do consumo. */
 const LANCAVEIS = [
@@ -32,6 +29,57 @@ const LANCAVEIS = [
 ] as const;
 
 type TipoLancavel = (typeof LANCAVEIS)[number]["valor"];
+
+/**
+ * O EXTRATO GERAL, fixo na tela — pedido do dono.
+ *
+ * O extrato de um produto só responde *"por que o estoque DELE está em 3?"*. Ele
+ * não responde *"o que mexeu no empório ontem?"*, e para isso a equipe teria de
+ * abrir produto por produto: trinta cliques para uma pergunta só.
+ *
+ * "versao" é o que faz a lista se atualizar quando um movimento é lançado logo
+ * acima. Sem isso, a reposição que a pessoa acabou de registrar não apareceria
+ * aqui, e a tela pareceria ter engolido o lançamento.
+ *
+ * A FALHA É SILENCIOSA de propósito: esta lista é conferência, não ação. Um erro
+ * vermelho aqui competiria com o aviso do formulário, que é o que importa.
+ */
+function ExtratoGeralDoEmporio({ versao }: { versao: number }) {
+  const [movimentos, setMovimentos] = useState<MovimentoDoExtratoGeral[]>([]);
+  const [carregando, setCarregando] = useState(true);
+
+  useEffect(() => {
+    let vivo = true;
+
+    buscarExtratoGeral()
+      .then((resposta) => {
+        if (!vivo) return;
+        setMovimentos(resposta.movimentos);
+        setCarregando(false);
+      })
+      .catch(() => {
+        if (!vivo) return;
+        setCarregando(false);
+      });
+
+    return () => {
+      vivo = false;
+    };
+  }, [versao]);
+
+  return (
+    <Secao
+      titulo="Tudo que mexeu no estoque"
+      descricao="Todos os produtos juntos, do movimento mais recente para o mais antigo. É a conferência do dia inteiro, sem precisar abrir produto por produto."
+    >
+      {carregando ? (
+        <Carregando texto="Carregando os movimentos…" />
+      ) : (
+        <ExtratoDeTodos movimentos={movimentos} />
+      )}
+    </Secao>
+  );
+}
 
 /**
  * O EXTRATO DO ESTOQUE.
@@ -55,6 +103,8 @@ export function AbaDeMovimentos() {
   const [erro, setErro] = useState<string | null>(null);
   const [recado, setRecado] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  // Sobe a cada movimento lançado, para o extrato geral se recarregar junto.
+  const [versao, setVersao] = useState(0);
 
   // --- o lançamento ---
   const [tipo, setTipo] = useState<TipoLancavel>("REPOSICAO");
@@ -138,6 +188,7 @@ export function AbaDeMovimentos() {
 
       setProdutos(doCatalogo.produtos);
       setMovimentos(doExtrato.movimentos);
+      setVersao((anterior) => anterior + 1);
       setQuantidade("");
       setMotivo("");
       setRecado(
@@ -246,6 +297,8 @@ export function AbaDeMovimentos() {
         </div>
       </Secao>
 
+      <ExtratoGeralDoEmporio versao={versao} />
+
       <Secao
         titulo="Extrato do produto"
         descricao="Toda entrada e toda saída, da mais recente para a mais antiga. É daqui que sai a resposta de por que o estoque está no número que está."
@@ -271,46 +324,8 @@ export function AbaDeMovimentos() {
 
         {carregandoExtrato ? (
           <Carregando texto="Carregando o extrato…" />
-        ) : movimentos.length === 0 ? (
-          <AvisoVazio>
-            Nenhum movimento neste produto ainda. O estoque começa em zero e sobe
-            com a primeira reposição.
-          </AvisoVazio>
         ) : (
-          <ul className="divide-y divide-border rounded-lg border border-border">
-            {movimentos.map((movimento) => (
-              <li
-                key={movimento.id}
-                className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 py-3"
-              >
-                <span className="text-base text-text-primary">
-                  <span
-                    className={cn(
-                      "font-semibold tabular-nums",
-                      movimento.quantidade < 0
-                        ? "text-destructive"
-                        : "text-text-primary",
-                    )}
-                  >
-                    {movimento.quantidade > 0 ? `+${movimento.quantidade}` : movimento.quantidade}
-                  </span>{" "}
-                  · {NOME_DO_TIPO[movimento.tipo]}
-                  {movimento.motivo ? ` · ${movimento.motivo}` : ""}
-                </span>
-
-                <span className="text-sm text-text-secondary">
-                  {new Date(movimento.criadoEm).toLocaleString("pt-BR", {
-                    timeZone: "America/Sao_Paulo",
-                    day: "2-digit",
-                    month: "2-digit",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}
-                  {movimento.lancadoPor ? ` · ${movimento.lancadoPor}` : ""}
-                </span>
-              </li>
-            ))}
-          </ul>
+          <ExtratoDoProduto movimentos={movimentos} />
         )}
       </Secao>
     </div>

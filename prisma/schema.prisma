@@ -1011,6 +1011,11 @@ model MovimentoDeEstoque {
   criadoEm DateTime @default(now()) @map("criado_em") @db.Timestamptz(3)
 
   @@index([produtoId, criadoEm])
+  /// O EXTRATO GERAL le os ultimos movimentos de todos os produtos juntos, em
+  /// ordem de data. O indice acima nao serve para isso: ele comeca pelo
+  /// produto. Sem este, a consulta ordenaria a tabela inteira a cada abertura
+  /// da tela — hoje barato, e cada vez menos conforme o emporio roda.
+  @@index([criadoEm])
   @@map("movimentos_estoque")
 }
 

@@ -1,6 +1,8 @@
 /** Conversa das telas do emporio com o servidor (Fase 15). */
 import { ErroDaApi } from "@/components/reserva/api";
 
+import type { MovimentoDoExtratoGeral } from "./extrato";
+
 import type {
   CategoriaDoProduto,
   ClienteParaEscolher,
@@ -144,6 +146,19 @@ export function buscarExtrato(
   produtoId: string,
 ): Promise<{ movimentos: MovimentoNaLista[] }> {
   return pedir(`/api/admin/emporio/produtos/${produtoId}/estoque`);
+}
+
+/**
+ * O extrato GERAL: os ultimos movimentos de todos os produtos juntos.
+ *
+ * O extrato de um produto responde "por que o estoque DELE esta em 3?"; este
+ * responde "o que mexeu no emporio ontem?". Sem ele, conferir o dia inteiro
+ * exigiria abrir produto por produto.
+ */
+export function buscarExtratoGeral(): Promise<{
+  movimentos: MovimentoDoExtratoGeral[];
+}> {
+  return pedir("/api/admin/emporio/movimentos");
 }
 
 /**

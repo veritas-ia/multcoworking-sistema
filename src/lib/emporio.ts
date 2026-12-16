@@ -223,6 +223,53 @@ export async function extratoDoProduto(
   }));
 }
 
+/** Um movimento no extrato GERAL: o mesmo, mais de que produto ele e. */
+export type MovimentoDoExtratoGeral = MovimentoNaLista & {
+  produtoId: string;
+  produtoNome: string;
+};
+
+/**
+ * O EXTRATO GERAL: os ultimos movimentos de TODOS os produtos juntos.
+ *
+ * Pedido do dono: o extrato de um produto so responde "por que o estoque dele
+ * esta em 3?", mas nao responde "o que mexeu no emporio ontem?". Sem esta
+ * lista, para conferir o dia inteiro a equipe teria de abrir produto por
+ * produto — trinta cliques para uma pergunta so.
+ *
+ * E a MESMA informacao do extrato de um produto, sem filtro: nao ha segunda
+ * fonte de verdade aqui, so a mesma tabela sem o "where".
+ */
+export async function extratoGeral(
+  limite = 100,
+): Promise<MovimentoDoExtratoGeral[]> {
+  const movimentos = await prisma.movimentoDeEstoque.findMany({
+    orderBy: { criadoEm: "desc" },
+    take: limite,
+    select: {
+      id: true,
+      tipo: true,
+      quantidade: true,
+      motivo: true,
+      criadoEm: true,
+      produtoId: true,
+      produto: { select: { nome: true } },
+      criadoPor: { select: { nome: true } },
+    },
+  });
+
+  return movimentos.map((movimento) => ({
+    id: movimento.id,
+    tipo: movimento.tipo,
+    quantidade: movimento.quantidade,
+    motivo: movimento.motivo,
+    lancadoPor: movimento.criadoPor?.nome ?? null,
+    criadoEm: movimento.criadoEm,
+    produtoId: movimento.produtoId,
+    produtoNome: movimento.produto.nome,
+  }));
+}
+
 // -----------------------------------------------------------------------------
 // As etiquetas
 // -----------------------------------------------------------------------------

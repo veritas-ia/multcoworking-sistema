@@ -1978,6 +1978,114 @@ function somarUmDia(dia: string): string {
   return data.toISOString().slice(0, 10);
 }
 
+/** Quanto um produto do empório vendeu num período. */
+export type FatiaDoEmporio = {
+  produtoId: string;
+  produto: string;
+  /** Unidades vendidas, somando as duas formas de fechar. */
+  quantidade: number;
+  /** O total, em centavos. */
+  centavos: number;
+  /** O que JÁ ENTROU no caixa: o consumo pago na hora. */
+  centavosNaHora: number;
+  /** O que vai no demonstrativo do mensalista, e ainda não entrou no caixa. */
+  centavosNaMensalidade: number;
+};
+
+/**
+ * Do que mais saiu para o que menos saiu.
+ *
+ * Empate desempata pelo dinheiro e depois pelo NOME, e não fica "como veio":
+ * sem um critério final estável, dois produtos com a mesma quantidade
+ * trocariam de lugar entre duas aberturas da mesma tela, e a equipe acharia
+ * que o número mudou.
+ */
+const maisVendidoPrimeiro = (a: FatiaDoEmporio, b: FatiaDoEmporio): number =>
+  b.quantidade - a.quantidade ||
+  b.centavos - a.centavos ||
+  a.produto.localeCompare(b.produto, "pt-BR");
+
+/**
+ * O QUE O EMPÓRIO VENDEU NO MÊS, produto a produto.
+ *
+ * POR QUE ISTO NÃO SAI DO CAIXA, que é o que a tela mostra logo acima: o
+ * empório entra lá como UMA LINHA POR DIA E POR FORMA DE PAGAMENTO — *"Empório
+ * · 12/12 · 8 itens · Pix"*. Foi decisão de desenho, porque uma linha por
+ * barrinha daria ~150 linhas por mês afogando as ~20 contas de verdade. O
+ * caixa, portanto, **não conhece produto nenhum**: quem sabe o que foi vendido
+ * é o próprio empório, e é dele que esta lista sai.
+ *
+ * E OS DOIS NÚMEROS NÃO DISCORDAM, de propósito. A linha do caixa nasce com
+ * `pagoEm` igual ao DIA DO CONSUMO, então o consumo de um mês daqui é o mesmo
+ * dinheiro das linhas de empório daquele mês lá. A soma de `centavosNaHora`
+ * bate com a fatia "Empório" das entradas por categoria.
+ *
+ * "quantidade" conta as DUAS formas de fechar, porque as duas são venda. O
+ * dinheiro vem separado: só o `NA_HORA` entrou no caixa; o `NA_MENSALIDADE`
+ * vai no demonstrativo, e somá-lo ao caixa seria cobrar duas vezes pela mesma
+ * barrinha. A tela mostra os dois com nomes diferentes.
+ *
+ * A CORTESIA (os doze cafés de graça) CONTA NA QUANTIDADE e vale R$ 0,00. Ela
+ * é consumo de verdade — é por ela que se repõe leite, pó e copo —, e como o
+ * valor é zero ela não desencontra número nenhum de dinheiro.
+ *
+ * A ordem é por QUANTIDADE, do que mais saiu para o que menos saiu: foi o que
+ * o dono pediu, e "mais vendido" é unidade, não valor. Ver
+ * `maisVendidoPrimeiro`.
+ *
+ * A soma é EM CENTAVOS, como todo o resto: somar reais em ponto flutuante
+ * acumula diferença, e aqui são dezenas de linhas por mês.
+ */
+export async function emporioPorProdutoNoMes(
+  competencia: string,
+): Promise<FatiaDoEmporio[]> {
+  const { de, ate } = limitesDoMes(competencia);
+
+  const consumos = await prisma.consumoDoEmporio.findMany({
+    where: {
+      consumidoEm: {
+        gte: instanteDe(de as DataLocal, "00:00"),
+        lt: instanteDe(somarUmDia(ate) as DataLocal, "00:00"),
+      },
+    },
+    select: {
+      quantidade: true,
+      valor: true,
+      momento: true,
+      produtoId: true,
+      produto: { select: { nome: true } },
+    },
+  });
+
+  const porProduto = new Map<string, FatiaDoEmporio>();
+
+  for (const consumo of consumos) {
+    const atual = porProduto.get(consumo.produtoId) ?? {
+      produtoId: consumo.produtoId,
+      produto: consumo.produto.nome,
+      quantidade: 0,
+      centavos: 0,
+      centavosNaHora: 0,
+      centavosNaMensalidade: 0,
+    };
+
+    const centavos = centavosDe(comoTexto(consumo.valor)) ?? 0;
+
+    atual.quantidade += consumo.quantidade;
+    atual.centavos += centavos;
+
+    if (consumo.momento === "NA_HORA") {
+      atual.centavosNaHora += centavos;
+    } else {
+      atual.centavosNaMensalidade += centavos;
+    }
+
+    porProduto.set(consumo.produtoId, atual);
+  }
+
+  return [...porProduto.values()].sort(maisVendidoPrimeiro);
+}
+
 /**
  * DESVINCULA um lançamento da origem: ele vira manual e fica editável.
  *
@@ -3105,6 +3213,12 @@ export type PainelFinanceiro = {
   /** Onde o dinheiro entrou e saiu, por categoria, do maior para o menor. */
   entradasPorCategoria: FatiaDoPainel[];
   saidasPorCategoria: FatiaDoPainel[];
+  /**
+   * O QUE O EMPÓRIO VENDEU NO MÊS, produto a produto, do que mais saiu para o
+   * que menos saiu. Não sai do caixa — ele guarda o empório como uma linha por
+   * dia e não conhece produto nenhum. Ver `emporioPorProdutoNoMes`.
+   */
+  emporioPorProduto: FatiaDoEmporio[];
   /** Os últimos meses, para ver a tendência. O mês escolhido é o último. */
   evolucao: MesDoPainel[];
   /** O que VENCE nos próximos meses e ainda não foi pago. */
@@ -3277,6 +3391,13 @@ export async function montarPainelFinanceiro(entrada: {
     }
   }
 
+  /*
+   * O DETALHE DO EMPÓRIO não vem do caixa: lá ele é uma linha por dia e por
+   * forma, sem produto nenhum. Vem dos consumos, e a parte paga na hora bate
+   * com a fatia "Empório" das entradas por categoria acima.
+   */
+  const emporioPorProduto = await emporioPorProdutoNoMes(competencia);
+
   // --- a projeção: o que VENCE à frente e não foi pago -----------------------
   const projecao: PainelFinanceiro["projecao"] = [];
 
@@ -3338,6 +3459,7 @@ export async function montarPainelFinanceiro(entrada: {
       quantasAtrasadasAPagar: quantasAPagar,
       entradasPorCategoria: [...entradasPorCategoria.values()].sort(porValor),
       saidasPorCategoria: [...saidasPorCategoria.values()].sort(porValor),
+      emporioPorProduto,
       evolucao,
       projecao,
     },

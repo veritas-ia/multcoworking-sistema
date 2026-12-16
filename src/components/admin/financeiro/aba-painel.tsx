@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 
 import { buscarPainel } from "./api";
 import { emReais } from "./pecas";
-import type { FatiaDoPainel, PainelFinanceiro } from "./tipos";
+import type { FatiaDoEmporio, FatiaDoPainel, PainelFinanceiro } from "./tipos";
 
 /** "2026-12" -> "dezembro de 2026". */
 function mesPorExtenso(competencia: string): string {
@@ -281,6 +281,14 @@ export function AbaDoPainel({ hoje }: { hoje: string }) {
         </Secao>
       </div>
 
+      {/* --- O EMPÓRIO, PRODUTO A PRODUTO --- */}
+      <Secao
+        titulo="O que o empório vendeu"
+        descricao="Produto a produto, do que mais saiu para o que menos saiu. O caixa acima guarda o empório como uma linha por dia e não sabe de que produto foi — quem sabe é o empório, e é dele que esta lista sai."
+      >
+        <DoEmporio fatias={painel.emporioPorProduto} />
+      </Secao>
+
       {/* --- A PROJEÇÃO --- */}
       <Secao
         titulo="O que vem pela frente"
@@ -503,6 +511,68 @@ function PorCategoria({ fatias }: { fatias: FatiaDoPainel[] }) {
               style={{ width: `${(fatia.centavos / maior) * 100}%` }}
             />
           </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * O EMPÓRIO PRODUTO A PRODUTO, em barras — pedido do dono: *"ali hoje só tem o
+ * valor total de quanto entrou e de quanto saiu, mas ele não me fala quais são
+ * esses produtos"*.
+ *
+ * A BARRA É A QUANTIDADE, e não o dinheiro, porque a ordem da lista é por
+ * quantidade. Desenhando a barra pelo valor, as barras não ficariam
+ * decrescentes e o olho leria a tela como quebrada.
+ *
+ * OS DOIS DINHEIROS APARECEM SEPARADOS quando há os dois: só o pago na hora
+ * entrou no caixa; o do mensalista vai no demonstrativo. Somados numa coluna
+ * só, o total discordaria do caixa logo acima e ninguém saberia qual valia.
+ *
+ * CORTESIA (os doze cafés de graça) aparece como "cortesia", nunca "R$ 0,00":
+ * ela é consumo de verdade — é por ela que se repõe leite, pó e copo — e um
+ * zero pareceria cadastro pela metade.
+ */
+function DoEmporio({ fatias }: { fatias: FatiaDoEmporio[] }) {
+  if (fatias.length === 0) {
+    return (
+      <AvisoVazio>
+        Nenhum consumo lançado neste mês. A lista enche sozinha conforme a
+        recepção lança as fichas em Empório → Lançar consumo.
+      </AvisoVazio>
+    );
+  }
+
+  const maior = Math.max(1, ...fatias.map((fatia) => fatia.quantidade));
+
+  return (
+    <ul className="flex flex-col gap-3">
+      {fatias.map((fatia) => (
+        <li key={fatia.produtoId} className="flex flex-col gap-1">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <span className="text-sm font-semibold text-text-primary">
+              {fatia.produto}
+            </span>
+            <span className="text-sm tabular-nums text-text-secondary">
+              {fatia.quantidade} un ·{" "}
+              {fatia.centavos === 0 ? "cortesia" : emReais(fatia.centavos)}
+            </span>
+          </div>
+
+          <div className="h-2.5 w-full rounded-full bg-bg-secondary" aria-hidden>
+            <div
+              className="h-2.5 rounded-full bg-brand"
+              style={{ width: `${(fatia.quantidade / maior) * 100}%` }}
+            />
+          </div>
+
+          {fatia.centavosNaMensalidade > 0 && fatia.centavosNaHora > 0 ? (
+            <p className="text-xs tabular-nums text-text-secondary">
+              {emReais(fatia.centavosNaHora)} já no caixa ·{" "}
+              {emReais(fatia.centavosNaMensalidade)} vai no demonstrativo
+            </p>
+          ) : null}
         </li>
       ))}
     </ul>

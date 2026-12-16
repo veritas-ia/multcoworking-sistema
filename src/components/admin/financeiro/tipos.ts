@@ -165,6 +165,19 @@ export type MesDoPainel = {
   resultadoCentavos: number;
 };
 
+/** Quanto um produto do empório vendeu no mês. */
+export type FatiaDoEmporio = {
+  produtoId: string;
+  produto: string;
+  /** Unidades vendidas, somando as duas formas de fechar. */
+  quantidade: number;
+  centavos: number;
+  /** O que JÁ ENTROU no caixa: o consumo pago na hora. */
+  centavosNaHora: number;
+  /** O que vai no demonstrativo do mensalista, e ainda não entrou no caixa. */
+  centavosNaMensalidade: number;
+};
+
 export type PainelFinanceiro = {
   competencia: string;
   competenciaAnterior: string;
@@ -189,6 +202,12 @@ export type PainelFinanceiro = {
   quantasAtrasadasAPagar: number;
   entradasPorCategoria: FatiaDoPainel[];
   saidasPorCategoria: FatiaDoPainel[];
+  /**
+   * O que o EMPÓRIO vendeu no mês, produto a produto, do que mais saiu para o
+   * que menos saiu. Não sai do caixa: lá o empório é uma linha por dia e por
+   * forma de pagamento, e não conhece produto nenhum.
+   */
+  emporioPorProduto: FatiaDoEmporio[];
   /** Os últimos meses. O mês escolhido é o último da lista. */
   evolucao: MesDoPainel[];
   projecao: {
