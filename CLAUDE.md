@@ -3618,8 +3618,80 @@ As duas tabelas novas apontam para `clientes` com **`ON DELETE CASCADE`**, e por
 aponte para `clientes` em RESTRICT precisa entrar na lista; em CASCADE, não.
 
 #### O que falta, e o que está esperando o Luã
-- **Nada foi para o oficial nem para o remoto.** Os quatro commits (`20efe7d`, `9ee0812`,
-  `44a5e21`, `b895440`) estão só na `previa` local. Três deles trazem **migração** — todas
-  só acrescentam (um índice e três tabelas vazias), nenhuma religa linha existente.
-- **Falta o Luã colar o CNPJ da Mult** em Configurações → Mensagens: a chave Pix continua em
-  branco em produção desde o deploy do cancelamento cobrado.
+- **Nada foi para o oficial.** Os quatro commits (`20efe7d`, `9ee0812`, `44a5e21`,
+  `b895440`) estão na `previa`, no ar desde 17/12/2026 — ver a seção seguinte. Três deles
+  trazem **migração**, todas só acrescentando (um índice e três tabelas vazias); nenhuma
+  religa linha existente.
+- ~~Falta o Luã colar o CNPJ da Mult~~ — **já estava feito.** Ver "A chave Pix já estava
+  preenchida".
+
+### O build da prévia FALHOU em silêncio, e ninguém viu por um dia (16-17/12/2026)
+
+> O risco que este arquivo já descrevia — *"se o build falhar, a versão anterior continua
+> rodando, sem aviso na tela"* — **aconteceu de verdade pela primeira vez**. Fica
+> registrado com os números, porque ele deixou de ser hipótese.
+
+- **O push foi às 16:59:36 de 16/12 e o build começou 12 segundos depois.** Às **17:01:17**
+  ele morreu em `npm install`, baixando prisma/tsx/dotenv/bcryptjs do registro:
+  `npm error code ECONNRESET` / `network aborted`. **Falha de rede, não do código** — o
+  `tsc`, o lint, os 1312 testes e o `next build` local tinham passado antes do push.
+- **A prévia continuou servindo a versão de 11/12 por 25 horas**, sem erro em lugar nenhum:
+  o site abria, o login funcionava, e as quatro telas novas simplesmente não existiam. Quem
+  fosse conferir o pedido do dono acharia que eu não tinha feito nada.
+- **Eu disse que ia conferir e não conferi** — a sessão acabou antes. **A conferência não é
+  cerimônia: é a única coisa que pega este caso.** Terminar um deploy é conferir, não é
+  mandar o push.
+
+#### COMO SE DESCOBRE, e por que a ordem importa
+| Sinal | O que ele disse aqui |
+|---|---|
+| `git log origin/previa` | o push **chegou** no GitHub (`2042f2f`) — não era isso |
+| `docker ps` | container **Up 6 days**, de 11/12 — primeiro sinal de que algo não subiu |
+| data da imagem | `2026-12-11T16:55` — a imagem nem foi construída |
+| banco: `_prisma_migrations` | **58**, não 61. As três tabelas novas não existiam |
+| `/etc/easypanel/actions/*.log` | **o erro inteiro**, com a linha do Dockerfile que falhou |
+
+**Os logs de build do EasyPanel ficam em `/etc/easypanel/actions/`**, um arquivo por
+deploy, mais recente primeiro (`ls -lt`). Cada um começa com a mensagem do commit, então
+dá para achar o do serviço certo com `grep -il multcoworking`. É aqui que mora o motivo
+quando um deploy não acontece — o log do próprio container do EasyPanel não serve
+(reinicia e perde tudo).
+
+#### O GATILHO PARA RECONSTRUIR, quando não há acesso ao painel
+O EasyPanel só reconstrói por push ou pelo botão. Sem token da API, o gatilho que sobra é
+**`git commit --allow-empty`** seguido de push: o código é idêntico, o webhook dispara de
+novo e o build roda. Foi o que se fez em `b786da7`, com o motivo escrito na mensagem.
+
+**Isto NÃO é pedir ao Luã para clicar em "Implantar"** — a regra da casa continua valendo.
+É o mesmo deploy automático, disparado outra vez.
+
+#### No ar: prévia, 17/12/2026 às 18:48
+| Conferência | Resultado |
+|---|---|
+| build | **Success** às 18:48:09 |
+| container | subiu às **18:48:10**, imagem de **18:47:47** |
+| migrações | **61 aplicadas, 0 falhadas** — as 3 novas no log |
+| tabelas novas | `fichas_empresa`, `fichas_cliente`, `anexos_cliente` |
+| índice novo | `movimentos_estoque_criado_em_idx` |
+| travas novas | as 8 (5 MB, tamanho × conteúdo, CNPJ, CPF, CEP) |
+| dados | 199 reservas, 37 clientes, 2 empresas, 4 movimentos — **intactos** |
+| fichas e anexos | 0 — as três tabelas nasceram **vazias**, como devem |
+| `prisma migrate diff` | **"No difference detected."** dentro do container |
+| site, `/api/saude`, rota pública | 200 |
+| `AMBIENTE` / `CRON_ATIVO` | `previa` / `false` |
+| linhas de erro no log | **0** |
+
+### A chave Pix já estava preenchida (descoberto em 17/12/2026)
+
+- **Eu disse três vezes que ela estava em branco. Estava errado.** O Luã colou o CNPJ em
+  **11/12/2026 às 15:45 de São Paulo**, 1h15 depois do deploy — e eu li o banco **antes**
+  disso, às 14:30, e repeti a leitura velha nas mensagens seguintes sem reler.
+- Em produção: `chavePix` = **42.154.362/0001-87** (o CNPJ da Mult, o mesmo da plaquinha do
+  empório), `atualizado_em` de 11/12. O modelo `cancelamento_cobrado` tem
+  `Pix (CNPJ): {{pix}}`, e `lerChavePix()` lê essa linha — a mensagem **sai com o Pix
+  dentro**.
+- **A lição é a mesma do "a janela de produção JÁ ERA 24h", e por isso ela vira regra:**
+  **configuração que a equipe edita no painel é leitura perecível.** Antes de repetir "o
+  campo X está em branco" ou "o parâmetro vale Y", reler `configuracoes` no banco. A minha
+  leitura envelhece no minuto seguinte, e dizer a alguém que falta fazer o que ele já fez
+  gasta a confiança dele à toa.
