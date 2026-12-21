@@ -3708,9 +3708,7 @@ A desconexão é do WhatsApp. **Os três dias de silêncio são do sistema.**
 ninguém** — nem a recepção, nem o dono. A tabela existe e ninguém abre. Foi por isso que a
 descoberta veio de uma cliente reclamando, três dias e 15 mensagens depois.
 
-**Em aberto, proposto e ainda não construído:** aviso no painel quando a instância não
-estiver `open` ou quando mensagem começar a falhar. Sem isso, a próxima queda também passa
-em silêncio — e o custo dela é o site inteiro parar de receber reserva sem ninguém ver.
+**CONSTRUÍDO em 21/12/2026** — ver "A faixa que avisa quando o WhatsApp para", logo abaixo.
 
 #### COMO DIAGNOSTICAR DA PRÓXIMA VEZ
 1. `logs_mensagem` em produção: `status='FALHOU'` e o texto do `erro`. "Connection Closed"
@@ -3722,6 +3720,110 @@ em silêncio — e o custo dela é o site inteiro parar de receber reserva sem n
    `automacoes_postgress`. A tabela `Instance` tem `connectionStatus`,
    `disconnectionReasonCode` e `disconnectionAt`; a `Session` diz se a credencial existe;
 4. qual instância o sistema chama: `EVOLUTION_INSTANCE` no container do app.
+
+### A faixa que avisa quando o WhatsApp para (21/12/2026)
+
+> Construída no mesmo dia em que o silêncio de três dias foi descoberto, com o "ok" do
+> Luã: *"sim, pode fazer esse aviso no painel"*. **A queda em si não tem conserto por
+> software** — quem encerra a sessão é o WhatsApp, e só um QR code novo a devolve. O que
+> isto conserta é o SILÊNCIO: que a equipe descubra na hora, e não pelo cliente.
+
+#### DOIS SINAIS, e cada um pega o que o outro não pega
+- **A CONEXÃO**, perguntada ao próprio Evolution (`/instance/connectionState`). É o único
+  que avisa **antes** de alguém ficar sem resposta: numa manhã parada pode não haver
+  nenhuma falha ainda, e o próximo cliente já estaria perdido.
+- **AS FALHAS RECENTES**, lidas do nosso próprio `logs_mensagem`. Pega o caso em que o
+  Evolution diz `open` e as mensagens **não saem assim mesmo** — chave de API trocada,
+  nome de instância errado, número bloqueado. Sem este, o painel diria que está tudo bem
+  com o cliente sem receber nada.
+
+#### AS QUATRO DECISÕES QUE EXPLICAM O RESTO
+1. **MODO SIMULADO É SILÊNCIO OBRIGATÓRIO.** Na prévia as variáveis do Evolution ficam
+   **vazias de propósito**, para a demonstração nunca mandar mensagem a cliente de
+   verdade. Sem essa exceção, a prévia mostraria "WhatsApp desconectado" em **toda tela,
+   para sempre** — e faixa que está sempre ali deixa de ser lida. **O aviso que importa
+   morreria afogado no que não importa.** É o primeiro teste do arquivo.
+2. **"NÃO DEU PARA PERGUNTAR" NÃO É "CAIU".** São três situações, não duas. Dizer que o
+   WhatsApp caiu porque a nossa pergunta deu timeout seria **inventar um fato**, e a
+   equipe sairia atrás de um QR code que ninguém precisa ler. A faixa desse caso é
+   discreta e diz, por escrito, que *"isso não quer dizer que ela caiu"*.
+3. **O AVISO SOME SOZINHO QUANDO O WHATSAPP VOLTA.** O corte das falhas é **o último
+   envio que deu certo**, e não um número fixo de horas: em 21/12 a primeira mensagem boa
+   saiu às 14:50, e dali em diante as quinze falhas dos três dias viraram histórico.
+   Contando "as últimas 48h", o painel continuaria vermelho com o sistema já funcionando —
+   e a equipe aprenderia a ignorar a faixa. Há **janela de 48h também**, para um problema
+   antigo não deixar a faixa acesa num sistema que simplesmente não manda mensagem há
+   muito tempo.
+4. **DESCONECTADO MANDA EM CIMA DE FALHANDO**, porque só ele diz **o que fazer**: ler o
+   QR code. Avisar "três mensagens falharam" para quem está com a conexão caída manda
+   procurar defeito no lugar errado. As falhas continuam sendo contadas — elas entram na
+   explicação, não no título.
+
+#### As outras decisões
+- **QUALQUER PESSOA DO PAINEL VÊ, inclusive quem não tem acesso ao Financeiro.** Quem fica
+  sem resposta quando o WhatsApp cai é o cliente no balcão: pôr o aviso atrás do acesso
+  financeiro faria **a única pessoa que atende o telefone ser a última a descobrir**. Há
+  teste com o cookie da recepção.
+- **A FRASE VEM PRONTA DO SERVIDOR.** Ela diz há quanto tempo a primeira mensagem falhou,
+  e essa conta depende do relógio: no tablet da recepção com a hora errada, o aviso diria
+  "faz três dias" de uma falha de agora. Mesma regra do bloco de cancelamento da agenda.
+- **A faixa mora na MOLDURA do painel**, como a da prévia, e não numa tela de diagnóstico:
+  a equipe não visita tela de diagnóstico — ela abre a agenda.
+- **O pedido é feito pelo NAVEGADOR**, e não na montagem da página. A conferência fala com
+  o Evolution pela rede; feita no servidor, uma rede lenta seguraria a página inteira — a
+  recepção esperaria para ver a agenda por causa de um aviso. A tela abre na hora e a
+  faixa aparece um instante depois, e repete de 2 em 2 minutos porque o painel fica aberto
+  o dia todo.
+- **Falha ao perguntar NÃO VIRA FAIXA**, e é diferente de "nada a avisar": a própria
+  pergunta pode ter caído por falta de internet no tablet, e desenhar um alerta a partir
+  disso encheria a tela de aviso falso. Por isso a resposta ruim **não apaga** o que já
+  estava na tela.
+- **A resposta é guardada por 60 s** no servidor: a moldura aparece em toda tela, e sem
+  isso cada clique da equipe viraria uma pergunta ao Evolution.
+- **Só leitura, e há teste disso:** a rota não tem método de escrita, e um teste compara
+  as linhas de `logs_mensagem` antes e depois de montar o aviso. Faixa de leitura que
+  grava seria o começo de um número mudando sozinho.
+- **Toda frase diz O QUE FAZER.** Aviso sem saída só assusta, e o de desconectado precisa
+  dizer **na primeira linha** que *não volta sozinho* — foi acreditar que voltaria que
+  custou os três dias.
+- As frases moram em **`src/lib/aviso-do-whatsapp.ts`, sem JSX**: o Vitest não consegue
+  abrir `.tsx` neste projeto, e **frase errada aqui não dá erro nenhum** — só manda a
+  equipe para o lugar errado no pior momento. Mesma razão de `metadados.ts`,
+  `manifesto.ts` e `clientes-agrupados.ts`.
+
+#### Sem migração, e por quê
+`logs_mensagem` tem **916 linhas em 3,5 meses** de produção. A consulta das falhas não tem
+índice próprio **de propósito**: nessa escala a varredura é instantânea, e índice novo numa
+tabela que só cresce devagar seria custo sem ganho. Quem for "otimizar" isso depois precisa
+medir primeiro.
+
+#### 17 testes, e os quatro que foram provados vermelhos
+Cada defeito aqui é **silencioso**: a faixa aparece errada, ou não aparece, e ninguém
+descobre até o próximo cliente ficar sem código. Os quatro mais importantes foram
+degradados de propósito:
+
+| Degradação | O que falhou |
+|---|---|
+| tirar o silêncio da prévia | a prévia passou a gritar "desconectado" |
+| "não deu para perguntar" virando "desconectado" | o timeout virou queda |
+| janela fixa de 48h no lugar do último sucesso | o aviso não sumia depois de o WhatsApp voltar |
+| falhando passando na frente de desconectado | o aviso parou de mandar ler o QR code |
+
+**E um defeito real que o teste pegou na hora:** a frase escrevia *"15 mensagens já
+falhou"* — o plural do substantivo concordava e o do verbo não. Numa faixa vermelha,
+português torto parece defeito do sistema, e a equipe desconfia justamente do aviso em que
+mais precisa confiar.
+
+#### O que isto NÃO faz
+- **Não religa nada.** Não existe rota que tente reconectar: no motivo 401 o Evolution
+  apaga a credencial, e um botão "reconectar" que não reconecta seria pior que botão
+  nenhum.
+- **Não manda aviso para fora** (e-mail, WhatsApp de outro número). Ficaria em aberto se o
+  Luã quiser: o aviso de hoje só aparece para quem abre o painel, então uma queda numa
+  sexta à noite só seria vista na segunda.
+- **Não baixa o nível de log do Evolution**, que é o que faria a evidência da próxima
+  queda sobreviver mais de dois dias. Continua em aberto, com o "ok" do Luã pendente.
+
 
 ### O build da prévia FALHOU em silêncio, e ninguém viu por um dia (16-17/12/2026)
 
