@@ -3617,13 +3617,111 @@ As duas tabelas novas apontam para `clientes` com **`ON DELETE CASCADE`**, e por
 `RESTRICT` e precisaram entrar no `none`. **A regra fica mais precisa:** tabela nova que
 aponte para `clientes` em RESTRICT precisa entrar na lista; em CASCADE, não.
 
-#### O que falta, e o que está esperando o Luã
-- **Nada foi para o oficial.** Os quatro commits (`20efe7d`, `9ee0812`, `44a5e21`,
-  `b895440`) estão na `previa`, no ar desde 17/12/2026 — ver a seção seguinte. Três deles
-  trazem **migração**, todas só acrescentando (um índice e três tabelas vazias); nenhuma
-  religa linha existente.
+#### No ar no OFICIAL desde 21/12/2026 às 16:42
+Decisão do dono depois de quatro dias olhando a prévia: *"a gente olhou aqui na prévia,
+fez alguns testes durante esses dias, e agora pode liberar pro original"*. A `main` ficou
+**idêntica à `previa`** (avanço direto, sem mesclagem), commit `d35995f`.
+
+| Conferência | Resultado |
+|---|---|
+| build | **Success** às 16:42:28 |
+| container | subiu às **16:42:29** |
+| migrações | **61 aplicadas, 0 falhadas** — as 3 novas no log |
+| tabelas novas | `fichas_empresa`, `fichas_cliente`, `anexos_cliente` |
+| índice novo | `movimentos_estoque_criado_em_idx` |
+| travas novas | as 8 |
+| hash de **11 tabelas** | **idêntico** antes e depois — nenhuma linha mudou |
+| `prisma migrate diff` | **"No difference detected."** dentro do container |
+| site, `/api/saude`, rota pública | 200 |
+| linhas de erro no log | **0** |
+| WhatsApp depois do deploy | instância `open`, apontando para `multcoworking` |
+
+Antes: 1312 testes verdes, `tsc` e lint limpos, `next build` passando, e backup com quatro
+provas (abre, dump completo, 36 tabelas, **303 reservas** dentro) em
+`/opt/backups/multcoworking/producao-antes-das-fichas-cadastrais-12-21-1623.sql.gz`.
+
+**Aqui o hash da tabela inteira serviu**, ao contrário do deploy de 11/12: as três
+migrações **criam tabelas novas e um índice**, sem acrescentar coluna a tabela existente.
+Coluna nova é o que muda o `to_jsonb(linha)` sem nenhum dado se mexer — não foi o caso.
+
 - ~~Falta o Luã colar o CNPJ da Mult~~ — **já estava feito.** Ver "A chave Pix já estava
   preenchida".
+
+### O WhatsApp do coworking ficou MUDO por três dias (18 a 21/12/2026)
+
+> Descoberto por reclamação de cliente, não pelo sistema. É esse o ponto da seção.
+
+#### O QUE ACONTECEU
+A instância **`multcoworking`** do Evolution — a do número **(14) 99604-0233** — foi
+desconectada do WhatsApp em **18/12 às 13:35**, com `disconnectionReasonCode` = **401**, e
+ficou assim até o dono religar em **21/12 por volta das 14:45**. Última mensagem que saiu:
+18/12 às 08:17. Primeira que voltou a sair: 21/12 às 14:50.
+
+| Quem ficou sem | Mensagens perdidas |
+|---|---|
+| Karen | 6 — 4 códigos, confirmação e lembrete de 3h |
+| Giovana Lenharo | 2 — lembretes de 13h e 3h |
+| Ricardo | 2 — confirmação e convite de avaliação |
+| Ginga | 2 — reserva estendida e convite de avaliação |
+| Nicole, Nathalie, mais um | 1 cada |
+
+**15 mensagens, 7 pessoas.** E o número que mais dói: **desde 18/12 entraram 2 reservas,
+as duas pelo balcão. ZERO pelo site** — ninguém conseguia receber o código.
+
+#### 401 NÃO É QUEDA DE REDE, e essa distinção é o diagnóstico inteiro
+Queda de rede dá outros códigos (408/428/515) e o Evolution **reconecta sozinho**. O 401 é
+o WhatsApp dizendo *"este aparelho conectado não vale mais"* — e o Evolution então
+**apaga a credencial**, porque ela virou lixo (conferido: `Session` ficou com 0 linhas).
+Por isso exige **QR code novo**, e por isso ela nunca voltaria sozinha.
+
+**Descartado, um a um:** servidor não reiniciou (0 reinícios, 13 dias no ar), sem falta de
+memória (7,6 GB livres), disco com 107 GB, **nenhum número repetido em duas instâncias**, e
+o n8n só aparece como erro de webhook de **outra** instância (`meunumero`) — webhook não
+tem nada a ver com enviar.
+
+**E não é exclusivo do coworking:** a `veritascs` levou o **mesmo 401 em 20/12 às 08:17** e
+voltou sozinha; `meunumero`, `uead`, `chez` e a pessoal do Luã também têm 401 no histórico.
+O 401 acontece neste servidor. A diferença foi ninguém reler o QR aqui.
+
+#### A CORREÇÃO NA INTUIÇÃO DO DONO — "o número é usado constantemente"
+Pergunta dele: *"por qual motivo ela desconectou sozinha, sendo que constantemente é
+utilizado esse número? Não faz o menor sentido."*
+
+**Usar o número não protege essa conexão, e é aí que engana.** O que o Evolution segura é
+um **aparelho conectado**, a mesma coisa que o WhatsApp Web. Conversar pelo celular mantém
+o **número** ativo; não renova o **aparelho conectado**. São duas coisas separadas. O que
+mata um aparelho conectado: alguém removê-lo em "Aparelhos conectados", o celular ficar
+~14 dias fora do ar, reinstalar/restaurar o WhatsApp no aparelho, ou **o WhatsApp
+invalidar a sessão por suspeitar de automação** — a mais provável num número que dispara
+mensagem automática. **Pode acontecer de novo, e não há configuração que impeça.**
+
+#### O GATILHO EXATO NÃO TEM COMO SER PROVADO, e isso também é um achado
+**O log do Evolution de 18/12 não existe mais.** O Docker guarda 3 arquivos × 10 MB, e o
+Evolution escreve em nível DEBUG/VERBOSE — tão falante que 30 MB cobrem pouco mais de dois
+dias. O log hoje começa em 19/12 às 06:32. **A prova foi sobrescrita antes de alguém ir
+olhar.** Baixar o nível de log do Evolution faria a evidência da próxima vez sobreviver.
+
+#### A FALHA QUE É NOSSA, e é a única que dá para consertar
+A desconexão é do WhatsApp. **Os três dias de silêncio são do sistema.**
+
+`src/lib/whatsapp.ts` tenta 3 vezes, grava `FALHOU` em `logs_mensagem` **e não avisa
+ninguém** — nem a recepção, nem o dono. A tabela existe e ninguém abre. Foi por isso que a
+descoberta veio de uma cliente reclamando, três dias e 15 mensagens depois.
+
+**Em aberto, proposto e ainda não construído:** aviso no painel quando a instância não
+estiver `open` ou quando mensagem começar a falhar. Sem isso, a próxima queda também passa
+em silêncio — e o custo dela é o site inteiro parar de receber reserva sem ninguém ver.
+
+#### COMO DIAGNOSTICAR DA PRÓXIMA VEZ
+1. `logs_mensagem` em produção: `status='FALHOU'` e o texto do `erro`. "Connection Closed"
+   com 500 do Evolution = instância desconectada, não defeito nosso;
+2. estado real da instância, de dentro do container do Evolution:
+   `fetch("http://localhost:8080/instance/connectionState/<instancia>")` com
+   `apikey: $AUTHENTICATION_API_KEY` — `curl` não existe lá, mas `node -e` sim;
+3. o banco do Evolution **não é** `automacoes_evolution-api-db`: ele aponta para
+   `automacoes_postgress`. A tabela `Instance` tem `connectionStatus`,
+   `disconnectionReasonCode` e `disconnectionAt`; a `Session` diz se a credencial existe;
+4. qual instância o sistema chama: `EVOLUTION_INSTANCE` no container do app.
 
 ### O build da prévia FALHOU em silêncio, e ninguém viu por um dia (16-17/12/2026)
 
