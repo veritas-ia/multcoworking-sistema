@@ -418,3 +418,78 @@ export async function enviarDocumento(entrada: {
     clearTimeout(relogio);
   }
 }
+
+/** O que o Evolution respondeu quando perguntamos como esta a conexao. */
+export type EstadoDaConexao =
+  /** Deu para perguntar: este e o estado que ele devolveu ("open", "close"…). */
+  | { conhecido: true; estado: string }
+  /** Nao deu para perguntar. NAO quer dizer que esta desconectado. */
+  | { conhecido: false; motivo: string };
+
+/**
+ * COMO ESTA A CONEXAO DO WHATSAPP, perguntando ao proprio Evolution.
+ *
+ * POR QUE ISTO EXISTE: em 18/12/2026 a instancia do coworking foi desconectada
+ * (motivo 401, sessao encerrada pelo WhatsApp) e o sistema passou TRES DIAS
+ * sem mandar uma mensagem — sem erro em tela nenhuma. A descoberta veio de uma
+ * cliente reclamando que o codigo nao chegava. No meio disso, zero reserva
+ * entrou pelo site.
+ *
+ * Este e o unico sinal que avisa ANTES de alguem tentar mandar mensagem: o
+ * registro de falhas so existe depois que um cliente ja ficou sem resposta.
+ *
+ * "NAO DEU PARA PERGUNTAR" E DIFERENTE DE "DESCONECTADO", e os dois nao podem
+ * virar a mesma coisa: dizer que o WhatsApp caiu porque a nossa pergunta deu
+ * timeout seria inventar um fato, e a equipe sairia atras de um QR code que
+ * ninguem precisa ler.
+ */
+export async function perguntarEstadoDaConexao(): Promise<EstadoDaConexao> {
+  const url = process.env.EVOLUTION_URL?.trim();
+  const chave = process.env.EVOLUTION_API_KEY?.trim();
+  const instancia = process.env.EVOLUTION_INSTANCE?.trim();
+
+  if (!url || !chave || !instancia) {
+    return { conhecido: false, motivo: "Evolution API não está configurada." };
+  }
+
+  const controle = new AbortController();
+  const relogio = setTimeout(() => {
+    controle.abort();
+  }, TEMPO_LIMITE_MS);
+
+  try {
+    const resposta = await fetch(
+      `${url.replace(/\/+$/, "")}/instance/connectionState/${encodeURIComponent(instancia)}`,
+      { headers: { apikey: chave }, signal: controle.signal },
+    );
+
+    if (!resposta.ok) {
+      return {
+        conhecido: false,
+        motivo: `Evolution respondeu ${resposta.status} ao perguntar a conexão.`,
+      };
+    }
+
+    // A resposta e {"instance":{"instanceName":"…","state":"open"}}. O formato
+    // e do Evolution e pode mudar de versao: sem o estado dentro, isto vira
+    // "nao deu para perguntar" em vez de um "desconectado" inventado.
+    const corpo: unknown = await resposta.json();
+    const estado = (corpo as { instance?: { state?: unknown } })?.instance?.state;
+
+    if (typeof estado !== "string" || estado.length === 0) {
+      return {
+        conhecido: false,
+        motivo: "O Evolution respondeu sem dizer o estado da conexão.",
+      };
+    }
+
+    return { conhecido: true, estado };
+  } catch (erro: unknown) {
+    return {
+      conhecido: false,
+      motivo: erro instanceof Error ? erro.message : "Falha ao falar com o WhatsApp.",
+    };
+  } finally {
+    clearTimeout(relogio);
+  }
+}

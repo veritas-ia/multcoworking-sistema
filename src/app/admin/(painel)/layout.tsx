@@ -8,6 +8,7 @@ import {
   ProvedorDaBarra,
 } from "@/components/admin/barra-lateral";
 import { BotaoSair } from "@/components/admin/botao-sair";
+import { FaixaDoWhatsapp } from "@/components/admin/faixa-do-whatsapp";
 import { adminDoToken } from "@/lib/admin";
 import { COOKIE_ADMIN } from "@/lib/sessao-admin";
 
@@ -25,6 +26,12 @@ export const dynamic = "force-dynamic";
  * /admin, e quem ainda nao entrou nao pode ver a barra lateral — seria
  * mostrar a estrutura do sistema para quem esta de fora. O grupo nao aparece
  * no endereco: /admin/agenda continua /admin/agenda.
+ *
+ * O AVISO DE WHATSAPP MORA AQUI, acima de tudo e em toda tela do painel. Em
+ * 18/12/2026 a conexao caiu e o sistema ficou TRES DIAS calado: quem descobriu
+ * foi uma cliente reclamando que o codigo nao chegava. A equipe nao visita tela
+ * de diagnostico — ela abre a agenda —, entao o aviso tem de estar onde ela ja
+ * esta olhando. Ver "src/components/admin/faixa-do-whatsapp.tsx".
  *
  * A CONFERENCIA DE SESSAO DE CADA PAGINA CONTINUA, alem desta. Sao camadas de
  * proposito, e esta NAO substitui as outras: o middleware olha a assinatura
@@ -59,6 +66,8 @@ export default async function LayoutDoPainel({
         </Suspense>
 
         <div className="flex min-w-0 flex-1 flex-col">
+          <FaixaDoWhatsapp />
+
           {/*
             O cabecalho SOME no monitor: ali a barra ja diz onde a pessoa esta
             e quem ela e. Ele existe para o celular e o tablet em pe, onde a
