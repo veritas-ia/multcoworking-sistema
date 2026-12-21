@@ -3824,6 +3824,50 @@ mais precisa confiar.
 - **Não baixa o nível de log do Evolution**, que é o que faria a evidência da próxima
   queda sobreviver mais de dois dias. Continua em aberto, com o "ok" do Luã pendente.
 
+#### No ar no OFICIAL desde 21/12/2026 às 20:30
+Push na `main` (avanço direto, `1f8dd39`), no mesmo dia da construção, com o "ok" do Luã.
+A `previa` recebeu às 20:22 e o oficial às 20:30. **Sem migração nenhuma: só código.**
+
+| Conferência | Resultado |
+|---|---|
+| build | **Success** às 20:30:41 |
+| container | subiu às **20:30:42** |
+| migrações | 61, **"No pending migrations to apply."** |
+| hash de `reservas` (303 linhas) | **idêntico** antes e depois |
+| `prisma migrate diff` | **"No difference detected."** dentro do container |
+| site, `/api/saude`, rota pública, login | 200 |
+| linhas de erro no log | **0** |
+| o que a faixa vê agora | instância **`open`**, **0 falhas** desde o último envio → **calada** |
+
+Antes: 1329 testes verdes, `tsc` e lint limpos, `next build` passando. **Backup manual não
+foi feito, de propósito:** nenhuma migração, nenhuma escrita nova — o deploy não tem como
+perder dado. O backup diário das 03:00 serve de rede.
+
+##### DEPLOY SEM MIGRAÇÃO: o que prova que ele aconteceu?
+A regra registrada aqui diz "procure no BANCO algo que só existe no código novo". **Neste
+deploy não existe esse algo** — nenhuma tabela, coluna, migração ou parâmetro nasceu. E a
+rota nova (`/api/admin/whatsapp`) é inútil como prova: o middleware devolve 401 para
+qualquer coisa sob `/api/admin`, até para rota inventada.
+
+**O que serviu: procurar a FRASE dentro do artefato construído, no container que está
+rodando.**
+
+```
+docker exec <container> grep -rl "QR code novo no Evolution" .next
+→ .next/server/app/api/admin/whatsapp/route.js
+```
+
+Esse texto só existe no código escrito hoje. É a versão, para código puro, da mesma
+pergunta de sempre: *"o que eu pediria para ver isto dar errado?"* — num deploy que não
+tivesse acontecido, o `grep` não acharia nada e a pasta `whatsapp/` nem existiria.
+
+##### Um tropeço de conferência, registrado para não se repetir
+Testei primeiro **`multcoworking.com.br`**, que respondeu 200 na raiz e **404 em todo o
+resto** — não é o sistema. O endereço do oficial é **`multcoworking.veritassdigital.com.br`**
+(a prévia é `automacoes-multcoworking-previa.iw93px.easypanel.host`). Os domínios de cada
+serviço saem de `/etc/easypanel/traefik/config/main.yaml`. **Um 200 na raiz de um domínio
+errado é exatamente o tipo de sinal que parece conferência e não é.**
+
 
 ### O build da prévia FALHOU em silêncio, e ninguém viu por um dia (16-17/12/2026)
 
