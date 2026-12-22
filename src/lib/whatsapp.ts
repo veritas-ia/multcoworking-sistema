@@ -139,10 +139,16 @@ function esperar(ms: number): Promise<void> {
   });
 }
 
-async function chamarEvolution(telefone: string, texto: string): Promise<void> {
+async function chamarEvolution(
+  telefone: string,
+  texto: string,
+  instanciaEscolhida?: string,
+): Promise<void> {
   const url = process.env.EVOLUTION_URL?.trim();
   const chave = process.env.EVOLUTION_API_KEY?.trim();
-  const instancia = process.env.EVOLUTION_INSTANCE?.trim();
+  // A instancia escolhida so existe no aviso operacional, que vai por OUTRA
+  // linha. Todo o resto continua saindo pela do .env, como sempre saiu.
+  const instancia = instanciaEscolhida?.trim() || process.env.EVOLUTION_INSTANCE?.trim();
 
   if (!url || !chave || !instancia) {
     throw new Error(
@@ -491,5 +497,50 @@ export async function perguntarEstadoDaConexao(): Promise<EstadoDaConexao> {
     };
   } finally {
     clearTimeout(relogio);
+  }
+}
+
+/**
+ * AVISO OPERACIONAL: mensagem para QUEM CUIDA DO SISTEMA, nunca para cliente.
+ *
+ * Tem tres diferencas deliberadas em relacao a enviarMensagem, e cada uma
+ * existe por um motivo diferente:
+ *
+ *  1. VAI POR OUTRA INSTANCIA do Evolution. Mandar o aviso pela instancia que
+ *     caiu seria pedir ao mudo que avisasse que esta mudo.
+ *
+ *  2. NAO ESCREVE EM LogMensagem, e esta e a trava mais importante do arquivo.
+ *     A faixa do painel conta as falhas DESDE O ULTIMO ENVIO QUE DEU CERTO; um
+ *     aviso registrado como ENVIADA moveria esse corte para agora, as falhas de
+ *     verdade parariam de contar, e a faixa ficaria CALADA com o WhatsApp ainda
+ *     caido. O proprio aviso apagaria o aviso. Ha teste.
+ *
+ *  3. NAO USA MODELO DO PAINEL. O texto que explica como consertar o sistema
+ *     nao pode ser editavel por quem precisa dele: apagar sem querer a linha do
+ *     QR code deixaria o aviso da proxima queda inutil, sem erro nenhum
+ *     aparecer. Os doze modelos editaveis sao mensagens de CLIENTE.
+ *
+ * UMA TENTATIVA SO, sem as tres de enviarMensagem: quem chama e uma rotina que
+ * roda de 5 em 5 minutos e so marca como avisado quando deu certo, entao a
+ * propria rotina ja e a nova tentativa.
+ */
+export async function enviarAvisoOperacional(entrada: {
+  telefone: string;
+  texto: string;
+  instancia: string;
+}): Promise<{ enviado: boolean; erro: string | null }> {
+  if (modoSimulado()) {
+    return { enviado: false, erro: "modo simulado: nada foi enviado" };
+  }
+
+  if (!entrada.instancia.trim()) {
+    return { enviado: false, erro: "sem instancia de aviso configurada" };
+  }
+
+  try {
+    await chamarEvolution(entrada.telefone, entrada.texto, entrada.instancia);
+    return { enviado: true, erro: null };
+  } catch (erro: unknown) {
+    return { enviado: false, erro: erro instanceof Error ? erro.message : String(erro) };
   }
 }

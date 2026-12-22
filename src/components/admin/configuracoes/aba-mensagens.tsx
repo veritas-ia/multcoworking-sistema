@@ -7,11 +7,16 @@ import { AvisoDeErro, Carregando } from "@/components/ui/avisos";
 
 import { Campo } from "@/components/ui/campo";
 
+import { telefoneVisivel } from "@/lib/telefone";
+
 import {
   buscarTemplates,
   salvarChavePix,
+  salvarInstanciaDeAviso,
   salvarLinkDeAvaliacao,
+  salvarTelefoneDeAviso,
   salvarTemplate,
+  type DestinoDoAviso,
   type TemplateNaTela,
 } from "./api";
 import { AreaDeTexto, BarraDeSalvar, Secao, type Situacao } from "./pecas";
@@ -25,6 +30,10 @@ export function AbaDeMensagens() {
   const [maximo, setMaximo] = useState(1_000);
   const [linkAvaliacao, setLinkAvaliacao] = useState("");
   const [chavePix, setChavePix] = useState("");
+  const [avisoDoWhatsapp, setAvisoDoWhatsapp] = useState<DestinoDoAviso>({
+    telefone: "",
+    instancia: "",
+  });
   const [erroAoCarregar, setErroAoCarregar] = useState<string | null>(null);
 
   const carregar = useCallback(async (sinal?: AbortSignal) => {
@@ -36,6 +45,7 @@ export function AbaDeMensagens() {
       setMaximo(resposta.maximoDeCaracteres);
       setLinkAvaliacao(resposta.linkAvaliacao);
       setChavePix(resposta.chavePix);
+      setAvisoDoWhatsapp(resposta.avisoDoWhatsapp);
     } catch (erro) {
       if (sinal?.aborted) {
         return;
@@ -72,6 +82,11 @@ export function AbaDeMensagens() {
       <LinkDeAvaliacao inicial={linkAvaliacao} aoSalvar={setLinkAvaliacao} />
 
       <ChavePix inicial={chavePix} aoSalvar={setChavePix} />
+
+      <AvisoDeWhatsappParado
+        destino={avisoDoWhatsapp}
+        aoSalvar={setAvisoDoWhatsapp}
+      />
 
       {templates.map((template) => (
         <CartaoDaMensagem
@@ -346,5 +361,67 @@ function ChavePix({
       salvar={async (chave) => (await salvarChavePix(chave)).chavePix}
       aoSalvar={aoSalvar}
     />
+  );
+}
+
+/**
+ * O AVISO QUE A EQUIPE RECEBE quando o WhatsApp do coworking para.
+ *
+ * Esta secao fica aqui, e nao em Parametros, porque e onde quem cuida das
+ * mensagens vai procurar por ela — mesma razao do link do Google e da chave
+ * Pix.
+ *
+ * O TELEFONE E MOSTRADO COM telefoneVisivel e salvo em qualquer formato: o
+ * banco guarda "+5511912345678" e a tela mostra "(11) 91234-5678". Usar
+ * "formatarEnquantoDigita" aqui cortaria no 11o digito e comeria o DDD — o
+ * campo PARECERIA preenchido e o aviso iria para um numero errado. A armadilha
+ * e antiga neste projeto e continua valendo.
+ */
+function AvisoDeWhatsappParado({
+  destino,
+  aoSalvar,
+}: {
+  destino: DestinoDoAviso;
+  aoSalvar: (destino: DestinoDoAviso) => void;
+}) {
+  return (
+    <>
+      <ValorDaMensagem
+        titulo="Aviso quando o WhatsApp parar"
+        descricao="O sistema manda uma mensagem para este número assim que o WhatsApp do coworking cair ou começar a falhar — a qualquer hora, inclusive de madrugada. Quando voltar, chega outra avisando."
+        etiqueta="Telefone que recebe o aviso"
+        placeholder="(11) 91234-5678"
+        dicaVazio="Em branco, NINGUÉM é avisado: o problema só aparece na faixa do painel, para quem abrir o painel."
+        dicaCheio="O aviso sai uma vez por queda, nunca de 5 em 5 minutos. Se este número também estiver sem WhatsApp, o aviso não chega."
+        avisoVazio="Aviso desligado. Só a faixa do painel continua avisando."
+        avisoCheio="Aviso ligado. Esse número recebe a próxima queda."
+        rotulo="Salvar telefone"
+        // telefoneVisivel e IDEMPOTENTE, e isso importa aqui: na primeira
+        // carga ele recebe "+5511912345678" do servidor, e depois de salvar
+        // recebe de volta o proprio "(11) 91234-5678" que ele mesmo escreveu.
+        inicial={telefoneVisivel(destino.telefone)}
+        salvar={async (telefone) =>
+          telefoneVisivel((await salvarTelefoneDeAviso(telefone)).avisoDoWhatsapp.telefone)
+        }
+        aoSalvar={(telefone) => aoSalvar({ ...destino, telefone })}
+      />
+
+      <ValorDaMensagem
+        titulo="Linha que manda o aviso"
+        descricao="O aviso precisa sair por uma linha DIFERENTE da que o sistema usa para o cliente. Pela mesma linha ele nunca sairia: é justamente ela que caiu."
+        etiqueta="Nome da linha no Evolution"
+        placeholder="veritascs"
+        dicaVazio="Em branco, o aviso não tem por onde sair."
+        dicaCheio="Mexa aqui só se essa linha for renomeada ou trocada no servidor."
+        avisoVazio="Linha apagada. O aviso deixa de sair."
+        avisoCheio="Linha salva."
+        rotulo="Salvar linha"
+        inicial={destino.instancia}
+        salvar={async (instancia) =>
+          (await salvarInstanciaDeAviso(instancia)).avisoDoWhatsapp.instancia
+        }
+        aoSalvar={(instancia) => aoSalvar({ ...destino, instancia })}
+      />
+    </>
   );
 }

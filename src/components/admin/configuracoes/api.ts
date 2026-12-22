@@ -242,11 +242,19 @@ export function buscarTemplates(
   maximoDeCaracteres: number;
   linkAvaliacao: string;
   chavePix: string;
+  avisoDoWhatsapp: DestinoDoAviso;
 }> {
   return pedir("/api/admin/templates", { signal: sinal });
 }
 
-export type TextosDasMensagens = { linkAvaliacao: string; chavePix: string };
+/** Para onde vai o aviso de WhatsApp parado, e por qual linha. */
+export type DestinoDoAviso = { telefone: string; instancia: string };
+
+export type TextosDasMensagens = {
+  linkAvaliacao: string;
+  chavePix: string;
+  avisoDoWhatsapp: DestinoDoAviso;
+};
 
 export function salvarLinkDeAvaliacao(link: string): Promise<TextosDasMensagens> {
   return pedir("/api/admin/templates", {
@@ -260,6 +268,31 @@ export function salvarChavePix(chavePix: string): Promise<TextosDasMensagens> {
   return pedir("/api/admin/templates", {
     method: "PATCH",
     body: JSON.stringify({ chavePix }),
+  });
+}
+
+/**
+ * O telefone que recebe o aviso de WhatsApp parado. Vazio desliga o aviso.
+ *
+ * Manda o que a pessoa digitou, em qualquer formato: quem normaliza para
+ * +55DDD... e o SERVIDOR. Formatar aqui poria a regra em dois lugares.
+ */
+export function salvarTelefoneDeAviso(
+  avisoTelefone: string,
+): Promise<TextosDasMensagens> {
+  return pedir("/api/admin/templates", {
+    method: "PATCH",
+    body: JSON.stringify({ avisoTelefone }),
+  });
+}
+
+/** A linha (instancia do Evolution) por onde o aviso sai. */
+export function salvarInstanciaDeAviso(
+  avisoInstancia: string,
+): Promise<TextosDasMensagens> {
+  return pedir("/api/admin/templates", {
+    method: "PATCH",
+    body: JSON.stringify({ avisoInstancia }),
   });
 }
 

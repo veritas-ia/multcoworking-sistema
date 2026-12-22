@@ -12,6 +12,7 @@
  */
 import cron from "node-cron";
 
+import { avisarSeOWhatsappParou } from "@/lib/rotina-do-aviso-externo";
 import { confirmacoesAgrupadas, faxina, passadaDeRotina } from "@/lib/rotinas";
 
 const FUSO = "America/Sao_Paulo";
@@ -117,5 +118,36 @@ export function ligarRotinas(): void {
     { timezone: FUSO },
   );
 
-  anotar("ligadas: lembretes de 5 em 5 min, faxina as 4h (America/Sao_Paulo)");
+  /**
+   * O AVISO DE WHATSAPP PARADO, tambem de 5 em 5 minutos.
+   *
+   * Fica num agendamento PROPRIO, e nao pendurado em passadaDeRotina, por uma
+   * razao so: uma falha aqui nao pode atrapalhar os lembretes. O aviso e o
+   * socorro; os lembretes sao o trabalho.
+   *
+   * 5 minutos e suficiente — a queda de 18/12 durou tres dias.
+   */
+  cron.schedule(
+    A_CADA_CINCO_MINUTOS,
+    () => {
+      void avisarSeOWhatsappParou()
+        .then((resultado) => {
+          // So fala quando MANDOU. Senao seriam 288 linhas por dia dizendo
+          // "nada a avisar", e a linha que importa se perderia no meio.
+          if (resultado.enviado) {
+            anotar(`aviso de WhatsApp: ${resultado.porque}`);
+          }
+        })
+        .catch((erro: unknown) => {
+          anotar(
+            `aviso de WhatsApp falhou: ${erro instanceof Error ? erro.message : String(erro)}`,
+          );
+        });
+    },
+    { timezone: FUSO },
+  );
+
+  anotar(
+    "ligadas: lembretes e aviso de WhatsApp de 5 em 5 min, faxina as 4h (America/Sao_Paulo)",
+  );
 }
