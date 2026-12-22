@@ -152,7 +152,7 @@ EVOLUTION_INSTANCE=
 | `TZ` | Fuso do sistema | Nunca mude. Todo o sistema depende disso. |
 | `ADMIN_SESSAO_SEGREDO` | Chave do login do painel | A do Passo 2. Sem ela o site não sobe. |
 | `ADMIN_NOME`, `ADMIN_USUARIO`, `ADMIN_SENHA` | O primeiro acesso ao painel | Usados uma única vez, na carga inicial (Passo 7). Depois disso você cria os outros acessos pelo próprio painel. |
-| `CRON_ATIVO` | Liga os lembretes automáticos | `true` em produção. Com `false`, nenhum lembrete de 13h ou 3h é enviado. |
+| `CRON_ATIVO` | Liga os lembretes automáticos | `true` em produção. Com `false`, nenhum lembrete de 13h ou 3h é enviado — **e o aviso de WhatsApp parado também não sai**. |
 | `EVOLUTION_*` | O WhatsApp | Deixe **vazias por enquanto**. Com elas vazias o sistema entra em *modo simulado*: tudo funciona, as mensagens ficam registradas, mas nada é enviado de verdade. Ver a seção "Ligar o WhatsApp". |
 
 > **Atenção ao nome `EVOLUTION_URL`.** Se você escrever `EVOLUTION_API_URL` ou

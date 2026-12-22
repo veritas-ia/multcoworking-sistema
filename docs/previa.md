@@ -51,7 +51,9 @@ cometer aqui.
   verdade. É a trava mais importante de todas.
 - **`CRON_ATIVO=false`.** Com a cópia dos dados reais dentro, as rotinas da
   prévia mandariam lembrete, confirmação e convite de avaliação **para os
-  clientes de verdade** — porque os telefones na cópia são os reais.
+  clientes de verdade** — porque os telefones na cópia são os reais. Isto
+  também é o que mantém o **aviso de WhatsApp parado** calado aqui: a prévia
+  não tem Evolution, então ela avisaria "desconectado" para sempre.
 - **`EVOLUTION_*` vazias.** Segunda camada da mesma proteção: mesmo que alguém
   clique em "enviar" numa tela, o sistema entra em modo simulado, registra a
   mensagem e **não envia nada**.

@@ -3869,6 +3869,121 @@ serviço saem de `/etc/easypanel/traefik/config/main.yaml`. **Um 200 na raiz de 
 errado é exatamente o tipo de sinal que parece conferência e não é.**
 
 
+### O aviso de WhatsApp parado vai pelo WhatsApp (21/12/2026)
+
+> Isto COMPLETA a faixa do painel, construída horas antes, e não a substitui. A faixa
+> só aparece para quem **abre** o painel: uma queda numa sexta à noite ficaria até
+> segunda sem ninguém ver, que é exatamente a forma do silêncio de 18 a 21/12. Pedido
+> do Luã: *"o aviso vc pode mandar desse numero aqui veritascs (instancia ja existente
+> no n8n) pro meu numero"*.
+
+#### NA HORA, QUALQUER HORA — e por que não respeita a janela de silêncio
+Decisão do Luã, entre três opções. A janela de 21h às 8h existe para **não acordar
+CLIENTE**; este aviso é para quem conserta. E um WhatsApp caído às 3h significa o
+coworking abrindo às 8h já mudo — justamente a hora em que mais gente tenta reservar.
+Esperar amanhecer entregaria o aviso quando o estrago já estaria feito.
+
+#### A ARMADILHA QUE QUASE PASSOU: o aviso apagaria o próprio aviso
+A faixa conta as falhas **desde o último envio que deu certo**. Se o aviso fosse
+registrado em `logs_mensagem` como ENVIADA — que é o que `enviarMensagem` faz com toda
+mensagem —, esse corte iria para agora, as falhas de verdade parariam de contar, e **a
+faixa ficaria CALADA com o WhatsApp ainda caído**. O socorro desligaria o alarme.
+
+Por isso existe `enviarAvisoOperacional`, com três diferenças deliberadas em relação a
+`enviarMensagem`, cada uma por um motivo diferente:
+
+| | Por quê |
+|---|---|
+| **não registra em `logs_mensagem`** | o parágrafo acima. **Provado vermelho:** registrando, a contagem da faixa foi de 5 falhas para **zero** |
+| **vai por OUTRA instância** | mandar pela instância que caiu seria pedir ao mudo que avisasse que está mudo |
+| **não usa modelo do painel** | o texto que ensina a consertar o sistema não pode ser editável por quem precisa dele: apagar sem querer a linha do QR code deixaria o aviso da próxima queda inútil, sem erro nenhum. Os doze modelos editáveis são mensagens de **cliente** |
+
+#### MARCA DEPOIS DE MANDAR — o contrário das outras rotinas
+Lembretes e confirmações **marcam primeiro**, porque lá o risco é mandar duas vezes para
+um cliente. Aqui o risco é inverso e muito pior: marcar antes faria um aviso que **não
+saiu** passar por avisado, e a queda voltaria a ser silenciosa. Repetir um aviso para o
+dono não machuca ninguém; perdê-lo custou três dias. Envio que falhou não vira avisado,
+e a passada seguinte (5 min) tenta de novo. Há teste.
+
+#### UMA MENSAGEM POR QUEDA, e o aviso da VOLTA
+- O que manda é a comparação com **o que já foi avisado**, nunca "faz quanto tempo": é o
+  que garante uma mensagem por queda em vez de uma a cada 5 minutos. Aviso repetido vira
+  ruído, e ruído se aprende a ignorar — o jeito mais rápido de ele deixar de servir.
+- A própria mensagem **diz que sai uma vez só**. Sem essa linha, quem não recebesse mais
+  nada acharia que consertou sozinho.
+- **Quando volta, chega outra avisando** — é ela que confirma que a leitura do QR code
+  funcionou. Só vai para quem recebeu o aviso da queda; senão chegaria um "voltou" do nada.
+- O estado fica **gravado no banco**, e não na memória do processo: um deploy no meio de
+  uma queda apagaria o "já avisei", e o "voltou" nunca sairia — calado.
+- **"Não deu para perguntar" NÃO limpa o estado.** Só `calado` (conexão conferida aberta
+  **e** zero falhas) anuncia a volta. Dizer que voltou sem confirmação seria mentira.
+
+#### TRÊS FALHAS PARA ACORDAR ALGUÉM, contra UMA para acender a faixa
+Não é divergência: é o mesmo sinal com barra diferente. A faixa é um aviso discreto para
+quem já está olhando a tela; uma falha isolada é quase sempre **um número de cliente
+bloqueado ou escrito errado**, e não o sistema parado. Mandar mensagem à 1h da manhã por
+causa disso ensinaria a ignorar o aviso.
+
+#### O TELEFONE NÃO ENTRA NO CÓDIGO — o repositório é PÚBLICO
+Conferido antes de escrever a migração: `veritas-ia/multcoworking-sistema` responde 200
+na API do GitHub, ou seja, **é público**, e histórico de git não se apaga. O telefone de
+uma pessoa não entra em código público. Então a migração cria a chave **vazia**, e o
+número é colado em **Configurações → Mensagens**, mesma mecânica da chave Pix.
+- Com o telefone vazio a rotina **não marca nada como avisado**: no dia em que o número
+  for preenchido, a queda que ainda estiver de pé é avisada na passada seguinte.
+- **Achado de passagem, e fica registrado:** este `CLAUDE.md` já tem números de telefone
+  e nomes de clientes escritos dentro, e está neste mesmo repositório público. Não foi
+  mexido agora (apagar não tira do histórico), mas o Luã precisa saber.
+
+#### SEM VARIÁVEL DE AMBIENTE NOVA, de propósito
+A `veritascs` está no **mesmo servidor Evolution, com a mesma chave de API** — conferido
+por `/instance/fetchInstances`. Então o nome da instância virou **configuração no banco**,
+e não variável de ambiente: variável nova teria de ser preenchida à mão no EasyPanel de
+cada serviço, e esquecer uma **não daria erro nenhum** — o aviso simplesmente não sairia.
+A tela recusa salvar a **mesma** instância que o sistema usa para o cliente, pelo motivo
+do quadro acima.
+
+#### O QUE ELE NÃO FAZ, dito por inteiro
+- **Não funciona se o servidor Evolution inteiro cair.** Aviso que depende da coisa
+  avisada tem esse teto, e não há volta por software: o alarme e a casa são os mesmos.
+- **A `veritascs` também pode cair.** Ela levou o mesmo motivo 401 em 20/12 e voltou
+  sozinha. Se as duas estiverem fora, o aviso não chega — e a faixa do painel continua
+  sendo a segunda rede.
+- **Não religa nada.** No 401 o Evolution apaga a credencial; botão de reconectar que não
+  reconecta seria pior que botão nenhum.
+- **Não roda na prévia**, e isso sai de graça de duas travas que já existiam:
+  `CRON_ATIVO="false"` e `EVOLUTION_*` vazias (modo simulado). Há teste.
+
+#### Sem migração de estrutura: três linhas de configuração
+`avisoWhatsappTelefone` (vazia), `avisoWhatsappInstancia` (`veritascs`) e
+`avisoWhatsappSituacao` (controle interno). Entram **pela migração, não pelo seed** — o
+deploy roda `migrate deploy` e não roda o seed. Nenhuma linha existente é tocada.
+As três **não aparecem em Configurações → Parâmetros**: aquela tela lê uma lista fechada
+de chaves, então chave nova não vaza para lá.
+
+#### 22 testes, seis degradações provadas vermelhas
+| Degradação | O que falhou |
+|---|---|
+| o aviso registrando em `logs_mensagem` | a contagem da faixa caiu de 5 para **zero** |
+| o aviso saindo pela instância do sistema | a URL deixou de conter `/veritascs` |
+| marcar como avisado antes de mandar | envio falhado virou avisado |
+| "não deu para perguntar" virando queda | o timeout virou QR code |
+| corte de falhas em 1 | uma falha isolada acordou alguém |
+| corte de falhas em 2 | idem, com duas |
+
+**E uma degradação achou um teste FRACO meu.** O "não acorda ninguém por UMA mensagem
+falhada" estava escrito como `registrarFalhas(FALHAS_PARA_AVISAR - 1)`: baixando o corte
+para 1, ele registrava **zero** falha e passava sem provar nada. O número passou a ser
+escrito à mão. **Teste escrito em função da constante que ele deveria vigiar não vigia
+nada** — e só a degradação de propósito mostra isso.
+
+#### O PATCH dos textos virou TABELA
+Com o terceiro e o quarto campo opcional, os quatro blocos `if` iguais passaram do limite
+de complexidade do projeto — e o quinto repetiria o mesmo. Agora cada campo é uma linha
+numa tabela de `(valor, quem grava)`. O comportamento é o mesmo: a tela manda **um campo
+por vez**, e exigir todos faria quem salvasse a chave Pix regravar por cima um link velho
+que estava na tela.
+
 ### O build da prévia FALHOU em silêncio, e ninguém viu por um dia (16-17/12/2026)
 
 > O risco que este arquivo já descrevia — *"se o build falhar, a versão anterior continua
