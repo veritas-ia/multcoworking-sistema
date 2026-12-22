@@ -51,10 +51,12 @@ import {
   FALHAS_PARA_AVISAR,
 } from "@/lib/aviso-externo-do-whatsapp";
 import {
+  AVISO_CHAVE,
   AVISO_INSTANCIA,
   AVISO_SITUACAO,
   AVISO_TELEFONE,
   avisarSeOWhatsappParou,
+  lerDestinoDoAviso,
   salvarInstanciaDeAviso,
   salvarTelefoneDeAviso,
 } from "@/lib/rotina-do-aviso-externo";
@@ -67,7 +69,10 @@ import { bancoDeTeste, aquecerConexao } from "./apoio/banco";
 let respostaDoEvolution: EstadoDaConexao = { conhecido: true, estado: "open" };
 
 /** Os pedidos que o envio de verdade tentou fazer. */
-let pedidos: { url: string; corpo: string }[] = [];
+let pedidos: { url: string; corpo: string; chave: string }[] = [];
+
+/** O Evolution aceita a credencial do aviso nessa linha? */
+let linhaAutoriza = true;
 
 /** O envio dá certo? Trocado no caso da falha. */
 let envioFunciona = true;
@@ -119,6 +124,7 @@ async function limpar(): Promise<void> {
   await guardar(AVISO_TELEFONE, TELEFONE_DO_DONO);
   await guardar(AVISO_INSTANCIA, "veritascs");
   await guardar(AVISO_SITUACAO, "");
+  await guardar(AVISO_CHAVE, "");
 }
 
 beforeEach(async () => {
@@ -127,16 +133,30 @@ beforeEach(async () => {
   esquecerSaudeGuardada();
   pedidos = [];
   envioFunciona = true;
+  linhaAutoriza = true;
   respostaDoEvolution = { conhecido: true, estado: "open" };
   vi.stubEnv("EVOLUTION_URL", "https://evolution.exemplo.com.br");
   vi.stubEnv("EVOLUTION_API_KEY", "chave");
   vi.stubEnv("EVOLUTION_INSTANCE", "multcoworking");
-  vi.stubGlobal("fetch", async (url: string, opcoes: { body?: string }) => {
-    pedidos.push({ url: String(url), corpo: opcoes?.body ?? "" });
-    return envioFunciona
-      ? new Response("{}", { status: 200 })
-      : new Response("instance not connected", { status: 500 });
-  });
+  vi.stubEnv("EVOLUTION_AVISO_API_KEY", "chave-do-aviso");
+  vi.stubGlobal(
+    "fetch",
+    async (url: string, opcoes: { body?: string; headers?: Record<string, string> }) => {
+      pedidos.push({
+        url: String(url),
+        corpo: opcoes?.body ?? "",
+        chave: opcoes?.headers?.apikey ?? "",
+      });
+
+      if (String(url).includes("/instance/connectionState/")) {
+        return new Response("{}", { status: linhaAutoriza ? 200 : 401 });
+      }
+
+      return envioFunciona
+        ? new Response("{}", { status: 200 })
+        : new Response("instance not connected", { status: 500 });
+    },
+  );
 });
 
 afterAll(async () => {
@@ -323,6 +343,116 @@ describe("por onde o aviso sai", () => {
 
     envioFunciona = true;
     expect((await avisarSeOWhatsappParou(AGORA)).enviado).toBe(true);
+  });
+});
+
+describe("a credencial do aviso (o 401 de 21/12/2026)", () => {
+  it("manda com a credencial do AVISO, e não com a do sistema", async () => {
+    // A chave do .env e da INSTANCIA do sistema, nao do servidor: com ela o
+    // Evolution respondeu 401 na outra linha e o aviso nao saiu.
+    respostaDoEvolution = { conhecido: true, estado: "close" };
+
+    await avisarSeOWhatsappParou(AGORA);
+
+    expect(pedidos[0]?.chave).toBe("chave-do-aviso");
+  });
+
+  it("usa a credencial do BANCO quando não há variável de ambiente", async () => {
+    // E o caso de hoje: a chave da outra linha foi gravada sem reiniciar o
+    // serviço nem pedir nada a quem cuida do servidor.
+    vi.stubEnv("EVOLUTION_AVISO_API_KEY", "");
+    await guardar(AVISO_CHAVE, "chave-gravada-no-banco");
+    respostaDoEvolution = { conhecido: true, estado: "close" };
+
+    await avisarSeOWhatsappParou(AGORA);
+
+    expect(pedidos[0]?.chave).toBe("chave-gravada-no-banco");
+  });
+
+  it("o ambiente MANDA sobre o banco", async () => {
+    // Segredo mora em variavel de ambiente; o banco e a volta. Invertido, uma
+    // chave velha no banco venceria a que a equipe acabou de configurar.
+    await guardar(AVISO_CHAVE, "chave-velha-do-banco");
+    respostaDoEvolution = { conhecido: true, estado: "close" };
+
+    await avisarSeOWhatsappParou(AGORA);
+
+    expect(pedidos[0]?.chave).toBe("chave-do-aviso");
+  });
+
+});
+
+describe("a credencial nunca aparece na tela", () => {
+  it("A CREDENCIAL NUNCA SAI PARA A TELA", async () => {
+    // Senha mostrada num campo de configuracao e o comeco de uma senha vazada.
+    await guardar(AVISO_CHAVE, "segredo-que-nao-pode-vazar");
+
+    const destino = await lerDestinoDoAviso();
+
+    expect(JSON.stringify(destino)).not.toContain("segredo-que-nao-pode-vazar");
+    expect(Object.keys(destino).sort()).toEqual(["instancia", "telefone"]);
+  });
+
+  it("cai na chave do sistema quando não há nem ambiente nem banco", async () => {
+    // Quem usa uma chave global do Evolution nao precisa da segunda variavel,
+    // e tirar a volta quebraria essas instalacoes.
+    vi.stubEnv("EVOLUTION_AVISO_API_KEY", "");
+    await guardar(AVISO_CHAVE, "");
+    respostaDoEvolution = { conhecido: true, estado: "close" };
+
+    await avisarSeOWhatsappParou(AGORA);
+
+    expect(pedidos[0]?.chave).toBe("chave");
+  });
+
+  it("recusa na TELA a linha que o Evolution não autoriza", async () => {
+    // Sem isto, a configuracao errada so apareceria na proxima queda — que foi
+    // exatamente como o 401 passou despercebido.
+    linhaAutoriza = false;
+
+    const resultado = await salvarInstanciaDeAviso("linha-sem-permissao");
+
+    expect(resultado.ok).toBe(false);
+  });
+
+  it("não recusa a linha por causa de rede fora do ar", async () => {
+    // Rede caida nao e credencial errada, e travar ali impediria a equipe de
+    // configurar o aviso justamente num momento ruim.
+    vi.stubGlobal("fetch", async () => {
+      throw new Error("rede fora do ar");
+    });
+
+    expect((await salvarInstanciaDeAviso("outra-linha")).ok).toBe(true);
+  });
+});
+
+describe("a falha do aviso NÃO pode ser silenciosa", () => {
+  it("diz que FALHOU quando o envio não sai", async () => {
+    // O defeito de 21/12: o agendador so falava quando dava certo, entao o 401
+    // nao apareceu em lugar nenhum. Um alarme cuja propria falha e silenciosa
+    // e a doenca que este trabalho veio consertar.
+    respostaDoEvolution = { conhecido: true, estado: "close" };
+    envioFunciona = false;
+
+    const resultado = await avisarSeOWhatsappParou(AGORA);
+
+    expect(resultado).toMatchObject({ enviado: false, falhou: true });
+    expect(resultado.porque).toContain("aviso falhou");
+  });
+
+  it("diz que FALHOU quando não há telefone configurado", async () => {
+    await guardar(AVISO_TELEFONE, "");
+    respostaDoEvolution = { conhecido: true, estado: "close" };
+
+    expect(await avisarSeOWhatsappParou(AGORA)).toMatchObject({ falhou: true });
+  });
+
+  it('não chama de falha o "nada a avisar"', async () => {
+    // Senao seriam 288 linhas de log por dia, e a que importa se perderia.
+    expect(await avisarSeOWhatsappParou(AGORA)).toMatchObject({
+      enviado: false,
+      falhou: false,
+    });
   });
 });
 

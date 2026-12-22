@@ -6,7 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { saudeDoWhatsapp } from "@/lib/saude-do-whatsapp";
 import type { Resultado } from "@/lib/templates-admin";
 import { normalizarTelefone } from "@/lib/telefone";
-import { enviarAvisoOperacional } from "@/lib/whatsapp";
+import { conferirLinhaDoAviso, enviarAvisoOperacional } from "@/lib/whatsapp";
 
 /**
  * A ROTINA QUE AVISA NO WHATSAPP quando o do coworking para.
@@ -44,6 +44,20 @@ export const AVISO_INSTANCIA = "avisoWhatsappInstancia";
  */
 export const AVISO_SITUACAO = "avisoWhatsappSituacao";
 
+/**
+ * A CREDENCIAL que vale para a linha do aviso.
+ *
+ * O ambiente MANDA; o banco e a volta. Credencial e segredo, e o lugar certo
+ * dela e a variavel de ambiente — e assim uma instalacao nova nao precisa de
+ * nada no banco. O banco existe para o caso de hoje: a chave da outra linha
+ * pode ser gravada sem reiniciar o serviço nem passar pelo painel.
+ *
+ * ELA NUNCA SAI PARA A TELA. "lerDestinoDoAviso" devolve so o telefone e a
+ * linha, e ha teste procurando a credencial dentro da resposta da rota — uma
+ * senha mostrada num campo de configuracao e o comeco de uma senha vazada.
+ */
+export const AVISO_CHAVE = "avisoWhatsappChave";
+
 export type DestinoDoAviso = { telefone: string; instancia: string };
 
 async function lerChave(chave: string): Promise<string> {
@@ -61,6 +75,25 @@ async function gravarChave(
     create: { chave, valor, descricao },
     update: { valor },
   });
+}
+
+/**
+ * A credencial do aviso: ambiente, depois banco, depois a do sistema.
+ *
+ * A ultima volta serve a quem usa uma chave GLOBAL do Evolution, para quem uma
+ * credencial separada nao faz falta. Para quem nao usa, ela da o 401 — que
+ * agora aparece na tela ao salvar a linha, e no log quando acontece.
+ */
+export async function lerCredencialDoAviso(): Promise<string> {
+  const doAmbiente = process.env.EVOLUTION_AVISO_API_KEY?.trim();
+
+  if (doAmbiente) {
+    return doAmbiente;
+  }
+
+  const doBanco = await lerChave(AVISO_CHAVE);
+
+  return doBanco || process.env.EVOLUTION_API_KEY?.trim() || "";
 }
 
 export async function lerDestinoDoAviso(): Promise<DestinoDoAviso> {
@@ -124,6 +157,26 @@ export async function salvarTelefoneDeAviso(
  * nunca sairia: ela e justamente a que caiu. O erro seria invisivel — o aviso
  * falharia calado, no unico momento em que ele importa.
  */
+/**
+ * A credencial do aviso vale mesmo para esta linha?
+ *
+ * Em 21/12/2026 a chave do sistema levou 401 na outra linha e o aviso falhou
+ * CALADO, descoberto so porque alguem foi procurar. Aqui a recusa aparece na
+ * TELA, na hora de salvar.
+ */
+async function recusaDaLinha(linha: string): Promise<string | null> {
+  if (linha === "") {
+    return null;
+  }
+
+  const conferencia = await conferirLinhaDoAviso(linha, await lerCredencialDoAviso());
+
+  return conferencia.ok
+    ? null
+    : `${conferencia.motivo} Peça a quem cuida do servidor para preencher a` +
+        " variável EVOLUTION_AVISO_API_KEY com uma chave que valha para ela.";
+}
+
 export async function salvarInstanciaDeAviso(
   bruto: string,
 ): Promise<Resultado<{ instancia: string }>> {
@@ -148,6 +201,12 @@ export async function salvarInstanciaDeAviso(
     };
   }
 
+  const recusa = await recusaDaLinha(limpo);
+
+  if (recusa) {
+    return { ok: false, falha: { codigo: "REGRA", motivo: recusa } };
+  }
+
   await gravarChave(
     AVISO_INSTANCIA,
     limpo,
@@ -163,6 +222,15 @@ function situacaoGuardada(bruto: string): SituacaoAvisada {
 
 export type ResultadoDoAvisoExterno = {
   enviado: boolean;
+  /**
+   * Havia aviso para mandar e ele NAO saiu.
+   *
+   * Existe porque em 21/12/2026 o aviso levou 401 na outra linha e nada
+   * apareceu em lugar nenhum: o agendador so falava quando dava certo. Um
+   * alarme cuja propria falha e silenciosa e o defeito que este trabalho veio
+   * consertar, cometido dentro dele.
+   */
+  falhou: boolean;
   /** Em uma frase, o que aconteceu — vai para o log do servidor. */
   porque: string;
 };
@@ -179,13 +247,14 @@ export type ResultadoDoAvisoExterno = {
 export async function avisarSeOWhatsappParou(
   agora = new Date(),
 ): Promise<ResultadoDoAvisoExterno> {
-  const [saude, destino, guardado] = await Promise.all([
+  const [saude, destino, guardado, chave] = await Promise.all([
     // Sem cache: a faixa guarda a resposta por 60s para nao perguntar ao
     // Evolution a cada clique da equipe, mas a rotina roda de 5 em 5 minutos e
     // precisa do estado de agora.
     saudeDoWhatsapp({ semCache: true }),
     lerDestinoDoAviso(),
     lerChave(AVISO_SITUACAO),
+    lerCredencialDoAviso(),
   ]);
 
   const decisao = decidirAvisoExterno({
@@ -195,33 +264,60 @@ export async function avisarSeOWhatsappParou(
   });
 
   if (!decisao.mandar) {
-    return { enviado: false, porque: decisao.porque };
+    return { enviado: false, falhou: false, porque: decisao.porque };
   }
 
-  if (!destino.telefone) {
+  return mandarEMarcar({
+    destino,
+    chave,
+    texto: decisao.texto,
+    marca: decisao.situacaoAvisada,
+  });
+}
+
+/**
+ * Manda e, SO DEPOIS, marca como avisado.
+ *
+ * O contrario dos lembretes, que marcam primeiro para nao mandar duas vezes.
+ * Aqui o risco e inverso e pior: marcar antes faria um aviso que NAO SAIU
+ * passar por avisado, e a queda voltaria a ser silenciosa.
+ */
+async function mandarEMarcar(entrada: {
+  destino: DestinoDoAviso;
+  chave: string;
+  texto: string;
+  marca: SituacaoAvisada;
+}): Promise<ResultadoDoAvisoExterno> {
+  if (!entrada.destino.telefone) {
     // Nao marca nada: no dia em que a equipe preencher o telefone, o aviso da
     // queda que ainda estiver de pe sai na passada seguinte.
-    return { enviado: false, porque: "sem telefone de aviso configurado" };
+    return { enviado: false, falhou: true, porque: "sem telefone de aviso configurado" };
   }
 
   const envio = await enviarAvisoOperacional({
-    telefone: destino.telefone,
-    texto: decisao.texto,
-    instancia: destino.instancia,
+    telefone: entrada.destino.telefone,
+    texto: entrada.texto,
+    instancia: entrada.destino.instancia,
+    chave: entrada.chave,
   });
 
   if (!envio.enviado) {
-    return { enviado: false, porque: `aviso falhou: ${envio.erro ?? "motivo desconhecido"}` };
+    return {
+      enviado: false,
+      falhou: true,
+      porque: `aviso falhou: ${envio.erro ?? "motivo desconhecido"}`,
+    };
   }
 
   await gravarChave(
     AVISO_SITUACAO,
-    decisao.situacaoAvisada,
+    entrada.marca,
     "Controle interno: qual problema do WhatsApp já foi avisado. Não editar.",
   );
 
   return {
     enviado: true,
-    porque: decisao.situacaoAvisada === "" ? "avisou que voltou" : `avisou: ${decisao.situacaoAvisada}`,
+    falhou: false,
+    porque: entrada.marca === "" ? "avisou que voltou" : `avisou: ${entrada.marca}`,
   };
 }

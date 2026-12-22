@@ -132,9 +132,13 @@ export function ligarRotinas(): void {
     () => {
       void avisarSeOWhatsappParou()
         .then((resultado) => {
-          // So fala quando MANDOU. Senao seriam 288 linhas por dia dizendo
-          // "nada a avisar", e a linha que importa se perderia no meio.
-          if (resultado.enviado) {
+          // FALA QUANDO MANDOU **E QUANDO FALHOU**. So o sucesso era o defeito
+          // de 21/12/2026: o aviso levou 401 na outra linha e nada apareceu em
+          // lugar nenhum. Um alarme cuja propria falha e silenciosa nao serve.
+          //
+          // O que continua fora e o "nada a avisar": seriam 288 linhas por dia,
+          // e a que importa se perderia no meio.
+          if (resultado.enviado || resultado.falhou) {
             anotar(`aviso de WhatsApp: ${resultado.porque}`);
           }
         })

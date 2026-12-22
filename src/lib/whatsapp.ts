@@ -142,13 +142,14 @@ function esperar(ms: number): Promise<void> {
 async function chamarEvolution(
   telefone: string,
   texto: string,
-  instanciaEscolhida?: string,
+  escolha: { instancia?: string; chave?: string } = {},
 ): Promise<void> {
   const url = process.env.EVOLUTION_URL?.trim();
-  const chave = process.env.EVOLUTION_API_KEY?.trim();
-  // A instancia escolhida so existe no aviso operacional, que vai por OUTRA
-  // linha. Todo o resto continua saindo pela do .env, como sempre saiu.
-  const instancia = instanciaEscolhida?.trim() || process.env.EVOLUTION_INSTANCE?.trim();
+  // A instancia e a chave escolhidas so existem no aviso operacional, que vai
+  // por OUTRA linha e com OUTRA credencial. Todo o resto continua saindo pela
+  // do .env, como sempre saiu.
+  const chave = escolha.chave?.trim() || process.env.EVOLUTION_API_KEY?.trim();
+  const instancia = escolha.instancia?.trim() || process.env.EVOLUTION_INSTANCE?.trim();
 
   if (!url || !chave || !instancia) {
     throw new Error(
@@ -501,6 +502,73 @@ export async function perguntarEstadoDaConexao(): Promise<EstadoDaConexao> {
 }
 
 /**
+ * A CREDENCIAL DO AVISO NAO E A MESMA DO SISTEMA.
+ *
+ * ISTO FOI APRENDIDO EM PRODUCAO, em 21/12/2026: a chave do .env
+ * (EVOLUTION_API_KEY) e da INSTANCIA do sistema, nao do servidor. Pedindo
+ * qualquer coisa da outra linha com ela, o Evolution responde 401 — conferido:
+ *
+ *   chave do sistema -> connectionState/multcoworking  ->  HTTP 200
+ *   chave do sistema -> connectionState/veritascs      ->  HTTP 401
+ *
+ * O aviso vai por OUTRA linha de proposito, entao precisa de uma credencial que
+ * valha para ela. Quem a le e a rotina (ver "lerCredencialDoAviso"), e nao este
+ * modulo: ela pode vir do ambiente ou do banco, e misturar essa escolha com o
+ * envio espalharia a regra em dois lugares.
+ */
+export type ConferenciaDaLinha =
+  | { ok: true }
+  | { ok: false; naoAutorizado: boolean; motivo: string };
+
+/**
+ * A credencial do aviso consegue mesmo falar por esta linha?
+ *
+ * Existe para a configuracao errada aparecer NA TELA, na hora de salvar, e nao
+ * so na proxima queda — que foi como o 401 de 21/12 passou despercebido.
+ *
+ * SO O 401/403 E RECUSA. Rede fora do ar nao e credencial errada, e recusar ali
+ * impediria a equipe de configurar o aviso justamente num momento ruim.
+ */
+export async function conferirLinhaDoAviso(
+  instancia: string,
+  chave: string,
+): Promise<ConferenciaDaLinha> {
+  const url = process.env.EVOLUTION_URL?.trim();
+
+  if (!url || modoSimulado()) {
+    // Sem Evolution (a prevía) nao ha o que conferir, e travar aqui impediria
+    // a equipe de deixar o aviso pronto antes de ligar o WhatsApp.
+    return { ok: true };
+  }
+
+  const controle = new AbortController();
+  const relogio = setTimeout(() => {
+    controle.abort();
+  }, TEMPO_LIMITE_MS);
+
+  try {
+    const resposta = await fetch(
+      `${url.replace(/\/+$/, "")}/instance/connectionState/${encodeURIComponent(instancia)}`,
+      { headers: { apikey: chave }, signal: controle.signal },
+    );
+
+    if (resposta.status === 401 || resposta.status === 403) {
+      return {
+        ok: false,
+        naoAutorizado: true,
+        motivo: `O Evolution recusou a credencial do aviso para a linha "${instancia}".`,
+      };
+    }
+
+    return { ok: true };
+  } catch {
+    return { ok: true };
+  } finally {
+    clearTimeout(relogio);
+  }
+}
+
+/**
  * AVISO OPERACIONAL: mensagem para QUEM CUIDA DO SISTEMA, nunca para cliente.
  *
  * Tem tres diferencas deliberadas em relacao a enviarMensagem, e cada uma
@@ -528,6 +596,8 @@ export async function enviarAvisoOperacional(entrada: {
   telefone: string;
   texto: string;
   instancia: string;
+  /** A credencial que vale para ESTA linha. Ver o bloco acima. */
+  chave: string;
 }): Promise<{ enviado: boolean; erro: string | null }> {
   if (modoSimulado()) {
     return { enviado: false, erro: "modo simulado: nada foi enviado" };
@@ -538,7 +608,10 @@ export async function enviarAvisoOperacional(entrada: {
   }
 
   try {
-    await chamarEvolution(entrada.telefone, entrada.texto, entrada.instancia);
+    await chamarEvolution(entrada.telefone, entrada.texto, {
+      instancia: entrada.instancia,
+      chave: entrada.chave,
+    });
     return { enviado: true, erro: null };
   } catch (erro: unknown) {
     return { enviado: false, erro: erro instanceof Error ? erro.message : String(erro) };
