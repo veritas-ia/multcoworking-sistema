@@ -17,6 +17,7 @@ import {
   type FichaDoCliente,
 } from "./api";
 import { camposDosBlocos, CamposEmBlocos, type BlocoDeCampos } from "./campos-em-blocos";
+import { NomeETelefones } from "./nome-e-telefones";
 
 /** A ficha com tudo em texto, que é como o formulário a edita. */
 export type FichaEmTexto = Record<keyof FichaDoCliente, string>;
@@ -395,20 +396,20 @@ function FichaEmEdicao({
 
   return (
     <div className="flex flex-col gap-4 rounded-lg border border-border bg-bg-secondary p-3">
+      <NomeETelefones cliente={cliente} aoMudar={aoMudar} />
+
       <FormularioDaFicha
         valores={valores}
         desabilitado={salvando}
         aoMudar={(campo, valor) => setValores((atual) => ({ ...atual, [campo]: valor }))}
       />
-
       {erro ? <AvisoDeErro mensagem={erro} /> : null}
-
       <div className="flex flex-wrap gap-2">
         <Botao largura="conteudo" disabled={salvando} onClick={() => void salvar()}>
           {salvando ? "Salvando…" : "Salvar ficha"}
         </Botao>
         <Botao largura="conteudo" aparencia="texto" disabled={salvando} onClick={aoFechar}>
-          Cancelar
+          Fechar
         </Botao>
       </div>
     </div>
@@ -463,13 +464,13 @@ export function CartaoDoCliente({
         </Face>
 
         <Face escondida={!virado} verso className="border-text-primary bg-bg-primary">
+          <QuemE cliente={cliente} />
           <ResumoDaFicha ficha={cliente.ficha} />
-
           <AnexosDoCliente cliente={cliente} aoMudar={aoMudar} />
 
           <div className="flex flex-wrap gap-2 border-t border-border pt-3">
             <Botao largura="conteudo" onClick={() => setEditando(true)}>
-              {cliente.ficha ? "Editar a ficha" : "Preencher a ficha"}
+              Editar nome, telefone e ficha
             </Botao>
             <Botao largura="conteudo" aparencia="texto" onClick={() => setVirado(false)}>
               Virar de volta
@@ -478,6 +479,18 @@ export function CartaoDoCliente({
         </Face>
       </div>
     </div>
+  );
+}
+
+/** O nome e os telefones, no alto do verso. */
+function QuemE({ cliente }: { cliente: ClienteDoPainel }) {
+  return (
+    <p className="text-base font-semibold text-text-primary">
+      {cliente.nome}
+      <span className="block text-sm font-normal text-text-secondary">
+        {cliente.telefones.join(" · ") || "sem telefone ligado"}
+      </span>
+    </p>
   );
 }
 

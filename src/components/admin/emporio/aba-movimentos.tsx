@@ -14,6 +14,7 @@ import {
   buscarProdutos,
   lancarMovimento,
 } from "./api";
+import { CorrigirLinha } from "./corrigir-lancamento";
 import {
   ExtratoDeTodos,
   ExtratoDoProduto,
@@ -30,21 +31,8 @@ const LANCAVEIS = [
 
 type TipoLancavel = (typeof LANCAVEIS)[number]["valor"];
 
-/**
- * O EXTRATO GERAL, fixo na tela — pedido do dono.
- *
- * O extrato de um produto só responde *"por que o estoque DELE está em 3?"*. Ele
- * não responde *"o que mexeu no empório ontem?"*, e para isso a equipe teria de
- * abrir produto por produto: trinta cliques para uma pergunta só.
- *
- * "versao" é o que faz a lista se atualizar quando um movimento é lançado logo
- * acima. Sem isso, a reposição que a pessoa acabou de registrar não apareceria
- * aqui, e a tela pareceria ter engolido o lançamento.
- *
- * A FALHA É SILENCIOSA de propósito: esta lista é conferência, não ação. Um erro
- * vermelho aqui competiria com o aviso do formulário, que é o que importa.
- */
-function ExtratoGeralDoEmporio({ versao }: { versao: number }) {
+/** Busca o extrato geral de novo a cada mudança de "versao". */
+function useExtratoGeral(versao: number) {
   const [movimentos, setMovimentos] = useState<MovimentoDoExtratoGeral[]>([]);
   const [carregando, setCarregando] = useState(true);
 
@@ -67,6 +55,37 @@ function ExtratoGeralDoEmporio({ versao }: { versao: number }) {
     };
   }, [versao]);
 
+  return { movimentos, carregando };
+}
+
+/**
+ * O EXTRATO GERAL, fixo na tela — pedido do dono.
+ *
+ * O extrato de um produto só responde *"por que o estoque DELE está em 3?"*. Ele
+ * não responde *"o que mexeu no empório ontem?"*, e para isso a equipe teria de
+ * abrir produto por produto: trinta cliques para uma pergunta só.
+ *
+ * "versao" é o que faz a lista se atualizar quando um movimento é lançado logo
+ * acima. Sem isso, a reposição que a pessoa acabou de registrar não apareceria
+ * aqui, e a tela pareceria ter engolido o lançamento.
+ *
+ * A FALHA É SILENCIOSA de propósito: esta lista é conferência, não ação. Um erro
+ * vermelho aqui competiria com o aviso do formulário, que é o que importa.
+ */
+function ExtratoGeralDoEmporio({
+  versao,
+  hoje,
+  produtos,
+  aoCorrigir,
+}: {
+  versao: number;
+  hoje: string;
+  produtos: ProdutoDoEmporio[];
+  aoCorrigir: (recado: string) => void;
+}) {
+  const [editando, setEditando] = useState<string | null>(null);
+  const { movimentos, carregando } = useExtratoGeral(versao);
+
   return (
     <Secao
       titulo="Tudo que mexeu no estoque"
@@ -75,7 +94,23 @@ function ExtratoGeralDoEmporio({ versao }: { versao: number }) {
       {carregando ? (
         <Carregando texto="Carregando os movimentos…" />
       ) : (
-        <ExtratoDeTodos movimentos={movimentos} />
+        <ExtratoDeTodos
+          movimentos={movimentos}
+          editando={editando}
+          aoEditar={setEditando}
+          formulario={(movimento) => (
+            <CorrigirLinha
+              movimento={movimento}
+              hoje={hoje}
+              produtos={produtos}
+              aoFechar={() => setEditando(null)}
+              aoTerminar={(recado) => {
+                setEditando(null);
+                aoCorrigir(recado);
+              }}
+            />
+          )}
+        />
       )}
     </Secao>
   );
@@ -94,7 +129,7 @@ function ExtratoGeralDoEmporio({ versao }: { versao: number }) {
  * criaria saída de estoque sem dono, e o empório pararia de bater com o que foi
  * cobrado.
  */
-export function AbaDeMovimentos() {
+export function AbaDeMovimentos({ hoje }: { hoje: string }) {
   const [produtos, setProdutos] = useState<ProdutoDoEmporio[]>([]);
   const [produtoId, setProdutoId] = useState("");
   const [movimentos, setMovimentos] = useState<MovimentoNaLista[]>([]);
@@ -160,6 +195,23 @@ export function AbaDeMovimentos() {
   const quantidadeInvalida =
     quantidade.trim() === "" || !Number.isInteger(numero) || numero <= 0;
 
+  /**
+   * O estoque e o extrato vêm do servidor de novo, em vez de serem
+   * recalculados aqui. Dois lugares fazendo a mesma conta é como começam dois
+   * números que discordam na mesma tela.
+   */
+  async function recarregar(): Promise<void> {
+    setVersao((anterior) => anterior + 1);
+
+    const [doCatalogo, doExtrato] = await Promise.all([
+      buscarProdutos(),
+      buscarExtrato(produtoId),
+    ]);
+
+    setProdutos(doCatalogo.produtos);
+    setMovimentos(doExtrato.movimentos);
+  }
+
   async function lancar(): Promise<void> {
     if (!produtoId) return;
 
@@ -178,17 +230,7 @@ export function AbaDeMovimentos() {
         motivo: motivo.trim() || null,
       });
 
-      // O estoque e o extrato mudaram: os dois vêm do servidor de novo, em vez
-      // de serem recalculados aqui. Dois lugares fazendo a mesma conta é como
-      // começam dois números que discordam na mesma tela.
-      const [doCatalogo, doExtrato] = await Promise.all([
-        buscarProdutos(),
-        buscarExtrato(produtoId),
-      ]);
-
-      setProdutos(doCatalogo.produtos);
-      setMovimentos(doExtrato.movimentos);
-      setVersao((anterior) => anterior + 1);
+      await recarregar();
       setQuantidade("");
       setMotivo("");
       setRecado(
@@ -297,7 +339,18 @@ export function AbaDeMovimentos() {
         </div>
       </Secao>
 
-      <ExtratoGeralDoEmporio versao={versao} />
+      <ExtratoGeralDoEmporio
+        versao={versao}
+        hoje={hoje}
+        produtos={produtos}
+        aoCorrigir={(dito) => {
+          setErro(null);
+          setRecado(dito);
+          recarregar().catch(() =>
+            setErro("A mudança foi salva, mas a tela não atualizou. Recarregue a página."),
+          );
+        }}
+      />
 
       <Secao
         titulo="Extrato do produto"

@@ -73,7 +73,10 @@ let respostaDoEvolution: EstadoDaConexao = { conhecido: true, estado: "open" };
 
 const PREFIXO = "zz.whats";
 const TELEFONE = "+5511900009400";
-const AGORA = new Date("2026-12-21T17:00:00Z");
+// O RELOGIO DE VERDADE, e nao uma data fixa: o motor so olha as falhas das
+// ultimas 48h, e com 21/12/2026 escrito aqui estes testes venceram dois dias
+// depois, sem nada ter quebrado.
+const AGORA = new Date();
 
 /** Quantas horas atrás, em instante. */
 function hAtras(horas: number): Date {

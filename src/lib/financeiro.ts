@@ -1919,6 +1919,13 @@ export async function sincronizarEmporioDoDia(
   const nomeDaForma = new Map(formas.map((forma) => [forma.id, forma.nome]));
 
   let linhas = 0;
+  /*
+   * As formas que REALMENTE produziram linha. Montada aqui dentro, depois do
+   * "continue" da cortesia, e nao a partir de "porForma": um dia cujo unico
+   * consumo virou cortesia (preco zero) tem grupo, nao tem linha — e ficaria
+   * na lista do que fica, deixando a linha ANTIGA de pe com o valor velho.
+   */
+  const formasComLinha: (string | null)[] = [];
 
   for (const grupo of porForma.values()) {
     if (grupo.centavos <= 0) {
@@ -1965,8 +1972,48 @@ export async function sincronizarEmporioDoDia(
       });
     }
 
+    formasComLinha.push(grupo.formaPagamentoId);
     linhas += 1;
   }
+
+  /*
+   * A LINHA QUE SOBROU TEM DE SAIR (28/12/2026).
+   *
+   * O laco acima so CRIA e ATUALIZA. Enquanto o consumo era so lancado, isso
+   * bastava: um dia so ganhava linha. Desde que a equipe pode CORRIGIR e
+   * APAGAR consumo, nao basta mais —
+   *
+   *   - mover um consumo do dia 14 para o 15 deixava o dia 14 com a linha
+   *     antiga de pe, porque sem consumo nenhum o laco nao roda;
+   *   - trocar a forma de pagamento deixava a linha do Pix com o valor velho
+   *     AO LADO da nova linha do Dinheiro, e o dia aparecia em dobro no caixa;
+   *   - apagar o unico consumo do dia deixava no caixa dinheiro que nunca
+   *     entrou.
+   *
+   * Em todos eles a linha continuaria PARECENDO CERTA, e quem descobriria
+   * seria o contador, meses depois.
+   *
+   * SO APAGA LINHA DE EMPORIO DAQUELE DIA ("emporioDia"), nunca lancamento a
+   * mao. E a prova do que aconteceu nao se perde: ela fica no CONSUMO_EDITADO
+   * ou no CONSUMO_EXCLUIDO do Historico de acoes, que e quem explica o porque.
+   */
+  await prisma.lancamento.deleteMany({
+    where: {
+      emporioDia: paraData(dia),
+      // NULO E DITO A PARTE: no SQL, comparar com NULO nao da nem verdadeiro
+      // nem falso, e a linha "sem forma anotada" escaparia de um "notIn" (e de
+      // um NOT em volta dele) — ficaria de pe ao lado da nova.
+      OR: [
+        {
+          formaPagamentoId: {
+            not: null,
+            notIn: formasComLinha.filter((forma) => forma !== null),
+          },
+        },
+        ...(formasComLinha.includes(null) ? [] : [{ formaPagamentoId: null }]),
+      ],
+    },
+  });
 
   return { ok: true, dados: { linhas } };
 }

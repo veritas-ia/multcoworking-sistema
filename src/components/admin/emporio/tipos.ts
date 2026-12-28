@@ -47,6 +47,10 @@ export type MovimentoNaLista = {
   lancadoPor: string | null;
   /** Vem como texto no JSON. */
   criadoEm: string;
+  /** O consumo que gerou a linha. Nulo em reposicao, perda e ajuste. */
+  consumoId: string | null;
+  /** Quando a pessoa consumiu, pela ficha. So nas linhas de consumo. */
+  consumidoEm: string | null;
 };
 
 export type LinhaParaContar = {
@@ -86,8 +90,9 @@ export type ContagemGravada = {
 
 export type ConsumoLancado = {
   id: string;
-  clienteId: string;
-  clienteNome: string;
+  /** Nulo no lancamento avulso. */
+  clienteId: string | null;
+  clienteNome: string | null;
   produtoId: string;
   produtoNome: string;
   quantidade: number;
@@ -100,6 +105,15 @@ export type ConsumoLancado = {
   momento: MomentoDoPagamento;
   formaPagamento: string | null;
   lancadoPor: string | null;
+};
+
+/** O consumo com o que o formulario de correcao precisa. */
+export type ConsumoParaCorrigir = ConsumoLancado & {
+  salaId: string | null;
+  formaPagamentoId: string | null;
+  clienteTelefones: string[];
+  avisoDoDemonstrativo: string | null;
+  avisoDaContagem: string | null;
 };
 
 export type FormaDePagamento = { id: string; nome: string; ativa: boolean };

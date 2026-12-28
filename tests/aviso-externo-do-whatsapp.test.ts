@@ -78,7 +78,10 @@ let linhaAutoriza = true;
 let envioFunciona = true;
 
 const TELEFONE_DO_DONO = "+5514900001111";
-const AGORA = new Date("2026-12-21T17:00:00Z");
+// O RELOGIO DE VERDADE, e nao uma data fixa: o motor so olha as falhas das
+// ultimas 48h, e com 21/12/2026 escrito aqui estes testes venceram dois dias
+// depois, sem nada ter quebrado.
+const AGORA = new Date();
 
 function hAtras(horas: number): Date {
   return new Date(AGORA.getTime() - horas * 3_600_000);

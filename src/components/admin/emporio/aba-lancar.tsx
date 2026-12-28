@@ -23,10 +23,9 @@ import {
   precoVisivel,
   totalVisivel,
 } from "./pecas";
-import {
-  EscolherCliente,
-  type ClienteParaEscolher,
-} from "../escolher-cliente";
+import type { ClienteParaEscolher } from "../escolher-cliente";
+import { CorrigirConsumo } from "./corrigir-lancamento";
+import { QuemConsumiu } from "./quem-consumiu";
 import type {
   CategoriaDoProduto,
   ConsumoLancado,
@@ -66,6 +65,7 @@ export function AbaDeLancamento({ hoje }: { hoje: string }) {
 
   // --- o formulário ---
   const [cliente, setCliente] = useState<ClienteParaEscolher | null>(null);
+  const [avulso, setAvulso] = useState(false);
   const [produtoId, setProdutoId] = useState("");
   const [quantidade, setQuantidade] = useState(1);
   const [dia, setDia] = useState(hoje);
@@ -80,6 +80,8 @@ export function AbaDeLancamento({ hoje }: { hoje: string }) {
   // --- a lista do dia, para conferir contra o papel ---
   const [lancados, setLancados] = useState<ConsumoLancado[]>([]);
   const [diaDaLista, setDiaDaLista] = useState(hoje);
+  const [editando, setEditando] = useState<string | null>(null);
+  const [recadoDaLista, setRecadoDaLista] = useState<string | null>(null);
 
   const recarregarLista = useCallback(
     async (quando: string) => {
@@ -166,7 +168,7 @@ export function AbaDeLancamento({ hoje }: { hoje: string }) {
   const faltaForma = momento === "NA_HORA" && formas.length > 0 && !formaPagamentoId;
 
   const invalido =
-    !cliente ||
+    (!cliente && !avulso) ||
     !produtoId ||
     quantidade < 1 ||
     !dia ||
@@ -174,13 +176,11 @@ export function AbaDeLancamento({ hoje }: { hoje: string }) {
     faltaForma;
 
   async function salvar(): Promise<void> {
-    if (!cliente) return;
-
     setSituacao({ tipo: "salvando" });
 
     try {
       const { consumo } = await lancarConsumo({
-        clienteId: cliente.id,
+        clienteId: avulso ? null : (cliente?.id ?? null),
         produtoId,
         quantidade,
         dia,
@@ -195,7 +195,7 @@ export function AbaDeLancamento({ hoje }: { hoje: string }) {
 
       setSituacao({
         tipo: "salvo",
-        mensagem: `${consumo.quantidade}× ${consumo.produtoNome} · ${precoVisivel(consumo.valor)} para ${consumo.clienteNome}.`,
+        mensagem: `${consumo.quantidade}× ${consumo.produtoNome} · ${precoVisivel(consumo.valor)} ${consumo.clienteNome ? `para ${consumo.clienteNome}` : "como lançamento avulso"}.`,
       });
 
       // O ESTOQUE MUDOU: o consumo deu baixa. Sem recarregar, a tela
@@ -241,10 +241,15 @@ export function AbaDeLancamento({ hoje }: { hoje: string }) {
         descricao="Leia a ficha da parede e lance linha por linha. O dia e a hora são os que estão escritos no papel, não os de agora."
       >
         <div className="flex flex-col gap-5">
-          <EscolherCliente
-            escolhido={cliente}
-            aoEscolher={setCliente}
-            aoLimpar={() => setCliente(null)}
+          <QuemConsumiu
+            cliente={cliente}
+            aoMudarCliente={setCliente}
+            avulso={avulso}
+            aoMudarAvulso={(ligado) => {
+              setAvulso(ligado);
+              // Sem cliente não há de quem cobrar no fim do mês.
+              if (ligado) setMomento("NA_HORA");
+            }}
           />
 
           {/* --- O PRODUTO, com foto --- */}
@@ -419,8 +424,10 @@ export function AbaDeLancamento({ hoje }: { hoje: string }) {
                     key={opcao.valor}
                     type="button"
                     aria-pressed={momento === opcao.valor}
+                    disabled={avulso && opcao.valor === "NA_MENSALIDADE"}
                     onClick={() => setMomento(opcao.valor)}
                     className={cn(
+                      "disabled:cursor-not-allowed disabled:opacity-50",
                       "min-h-12 rounded-lg border px-3 text-sm font-semibold",
                       "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black",
                       momento === opcao.valor
@@ -434,8 +441,9 @@ export function AbaDeLancamento({ hoje }: { hoje: string }) {
               </div>
 
               <p className="text-sm text-text-secondary">
-                Não existe comanda: ou a pessoa paga agora, ou entra no
-                fechamento do mês dela.
+                {avulso
+                  ? "Lançamento avulso é sempre pago na hora: sem cliente, não há de quem cobrar no fim do mês."
+                  : "Não existe comanda: ou a pessoa paga agora, ou entra no fechamento do mês dela."}
               </p>
             </div>
           </div>
@@ -475,7 +483,7 @@ export function AbaDeLancamento({ hoje }: { hoje: string }) {
                   — confira com o papel antes de salvar.
                 </>
               ) : (
-                "Escolha o cliente e o produto."
+                avulso ? "Escolha o produto." : "Escolha o cliente e o produto."
               )}
             </p>
 
@@ -519,6 +527,12 @@ export function AbaDeLancamento({ hoje }: { hoje: string }) {
             />
           </div>
 
+          {recadoDaLista ? (
+            <p role="status" className="text-sm font-medium text-text-primary">
+              {recadoDaLista}
+            </p>
+          ) : null}
+
           {lancados.length === 0 ? (
             <AvisoVazio>Nada lançado neste dia.</AvisoVazio>
           ) : (
@@ -533,7 +547,7 @@ export function AbaDeLancamento({ hoje }: { hoje: string }) {
                       <span className="font-semibold">
                         {consumo.quantidade}× {consumo.produtoNome}
                       </span>{" "}
-                      · {consumo.clienteNome}
+                      · {consumo.clienteNome ?? "Lançamento avulso"}
                     </span>
 
                     <span className="text-sm text-text-secondary">
@@ -544,6 +558,29 @@ export function AbaDeLancamento({ hoje }: { hoje: string }) {
                         : "na mensalidade"}{" "}
                       · {precoVisivel(consumo.valor)}
                     </span>
+
+                    {editando === consumo.id ? (
+                      <div className="w-full">
+                        <CorrigirConsumo
+                          id={consumo.id}
+                          hoje={hoje}
+                          aoFechar={() => setEditando(null)}
+                          aoTerminar={(recado) => {
+                            setEditando(null);
+                            setRecadoDaLista(recado);
+                            void recarregarLista(diaDaLista);
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      <Botao
+                        largura="conteudo"
+                        aparencia="texto"
+                        onClick={() => setEditando(consumo.id)}
+                      >
+                        Editar
+                      </Botao>
+                    )}
                   </li>
                 ))}
               </ul>

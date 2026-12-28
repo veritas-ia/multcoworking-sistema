@@ -45,7 +45,28 @@ export { TipoDeAcao };
  * mao, a acao nova apareceria para quem nao tem acesso e NADA daria erro —
  * mesma garantia de compilador das abas do painel.
  */
-export const AREA_DA_ACAO: Record<TipoDeAcao, "agenda" | "financeiro"> = {
+export type AreaDaAcao = "agenda" | "emporio" | "financeiro";
+
+/**
+ * QUE AREA EXIGE ACESSO AO FINANCEIRO para ser lida.
+ *
+ * E um Record da uniao inteira de proposito: area NOVA forca a decisao no
+ * compilador. Escrito como `area === "financeiro"` la embaixo, uma area nova
+ * nasceria visivel por omissao — e nada daria erro.
+ */
+const EXIGE_FINANCEIRO: Record<AreaDaAcao, boolean> = {
+  // Trabalho de recepcao. Esconder tiraria da equipe a prova do proprio
+  // trabalho.
+  agenda: false,
+  // O EMPORIO TAMBEM NAO EXIGE: a tela de lancar consumo ja mostra o preco de
+  // cada produto e o total do dia para quem nao ve o Financeiro, porque quem
+  // lanca e a recepcionista. O que o nivel de acesso protege e o CAIXA, nao o
+  // preco de uma barrinha.
+  emporio: false,
+  financeiro: true,
+};
+
+export const AREA_DA_ACAO: Record<TipoDeAcao, AreaDaAcao> = {
   // Excluir reserva e mudar status a mao e trabalho de RECEPCAO. Esconder
   // destas duas tiraria da equipe a prova do proprio trabalho.
   [TipoDeAcao.RESERVA_EXCLUIDA]: "agenda",
@@ -62,6 +83,12 @@ export const AREA_DA_ACAO: Record<TipoDeAcao, "agenda" | "financeiro"> = {
   [TipoDeAcao.COBRANCA_CANCELAMENTO_DISPENSADA]: "agenda",
   // O resumo desta carrega o lado, o valor, a categoria e o fornecedor.
   [TipoDeAcao.LANCAMENTO_EXCLUIDO]: "financeiro",
+  // As tres do emporio sao trabalho de RECEPCAO, na tela que ela usa todo dia.
+  // Escondidas dela, a pessoa que corrigiu o lancamento nao teria como
+  // conferir o que ela mesma corrigiu.
+  [TipoDeAcao.CONSUMO_EDITADO]: "emporio",
+  [TipoDeAcao.CONSUMO_EXCLUIDO]: "emporio",
+  [TipoDeAcao.MOVIMENTO_EDITADO]: "emporio",
 };
 
 /** Uma acao, como a tela de historico mostra. */
@@ -113,7 +140,7 @@ export async function registrarAcao(
 /** Que tipos de acao este nivel de acesso pode ler. */
 export function tiposVisiveis(acessoFinanceiro: boolean): TipoDeAcao[] {
   return (Object.keys(AREA_DA_ACAO) as TipoDeAcao[]).filter(
-    (tipo) => acessoFinanceiro || AREA_DA_ACAO[tipo] === "agenda",
+    (tipo) => acessoFinanceiro || !EXIGE_FINANCEIRO[AREA_DA_ACAO[tipo]],
   );
 }
 

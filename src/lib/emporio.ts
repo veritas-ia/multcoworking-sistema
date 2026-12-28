@@ -115,7 +115,58 @@ function paraTela(
 
 const NOME_MINIMO = 2;
 const NOME_MAXIMO = 60;
-const MOTIVO_MAXIMO = 160;
+export const MOTIVO_MAXIMO = 160;
+
+/**
+ * O TEXTO DA BAIXA NO ESTOQUE, num lugar so.
+ *
+ * Escrito tambem na correcao do consumo, e por isso mora aqui: em dois
+ * lugares, corrigir o cliente de um consumo deixaria a linha do extrato
+ * dizendo o nome ANTIGO — e ninguem compararia as duas telas para perceber.
+ */
+export function motivoDaVenda(clienteNome: string | null): string {
+  return clienteNome ? `Consumo de ${clienteNome}` : "Consumo avulso";
+}
+
+/** A recusa do avulso que tentaria ir para a mensalidade. */
+export const FALHA_AVULSO_NA_MENSALIDADE: Falha = {
+  motivo:
+    "Um lançamento avulso precisa ser pago na hora: sem cliente, não há de quem cobrar na mensalidade.",
+  codigo: "AVULSO_NA_MENSALIDADE",
+};
+
+/**
+ * O cliente do consumo, ou nulo quando o lancamento e AVULSO.
+ *
+ * Devolve "Resultado" para que a recusa seja a mesma nas tres portas (lancar,
+ * editar e a rota): escrita em cada uma, bastaria uma esquecer a conferencia
+ * de "ativo" para um cliente desligado voltar a receber consumo.
+ */
+export async function clienteDoConsumo(
+  clienteId: string | null,
+  jaEra = false,
+): Promise<Resultado<{ id: string; nome: string } | null>> {
+  if (!clienteId) {
+    return { ok: true, dados: null };
+  }
+
+  const cliente = await prisma.cliente.findUnique({
+    where: { id: clienteId },
+    select: { id: true, nome: true, ativo: true },
+  });
+
+  if (!cliente || (!cliente.ativo && !jaEra)) {
+    return {
+      ok: false,
+      falha: {
+        motivo: "Cliente não encontrado ou desligado.",
+        codigo: "NAO_ENCONTRADO",
+      },
+    };
+  }
+
+  return { ok: true, dados: { id: cliente.id, nome: cliente.nome } };
+}
 
 /** Aceita "6", "6.50" e "6,50". Recusa negativo e texto. */
 function precoValido(bruto: string): string | null {
@@ -187,6 +238,10 @@ export type MovimentoNaLista = {
   /** Nome de quem lancou, ou nulo quando o usuario foi desligado depois. */
   lancadoPor: string | null;
   criadoEm: Date;
+  /** O consumo que gerou a baixa: e por ele que a linha se corrige. */
+  consumoId: string | null;
+  /** Quando a pessoa consumiu, pela ficha. So nas linhas de consumo. */
+  consumidoEm: Date | null;
 };
 
 /**
@@ -209,6 +264,8 @@ export async function extratoDoProduto(
       quantidade: true,
       motivo: true,
       criadoEm: true,
+      consumoId: true,
+      consumo: { select: { consumidoEm: true } },
       criadoPor: { select: { nome: true } },
     },
   });
@@ -220,6 +277,8 @@ export async function extratoDoProduto(
     motivo: movimento.motivo,
     lancadoPor: movimento.criadoPor?.nome ?? null,
     criadoEm: movimento.criadoEm,
+    consumoId: movimento.consumoId,
+    consumidoEm: movimento.consumo?.consumidoEm ?? null,
   }));
 }
 
@@ -252,6 +311,8 @@ export async function extratoGeral(
       quantidade: true,
       motivo: true,
       criadoEm: true,
+      consumoId: true,
+      consumo: { select: { consumidoEm: true } },
       produtoId: true,
       produto: { select: { nome: true } },
       criadoPor: { select: { nome: true } },
@@ -265,6 +326,8 @@ export async function extratoGeral(
     motivo: movimento.motivo,
     lancadoPor: movimento.criadoPor?.nome ?? null,
     criadoEm: movimento.criadoEm,
+    consumoId: movimento.consumoId,
+    consumidoEm: movimento.consumo?.consumidoEm ?? null,
     produtoId: movimento.produtoId,
     produtoNome: movimento.produto.nome,
   }));
@@ -1187,8 +1250,9 @@ export async function registrarContagem(entrada: {
 /** Uma linha lancada, como a tela mostra. */
 export type ConsumoLancado = {
   id: string;
-  clienteId: string;
-  clienteNome: string;
+  /** Nulo no LANCAMENTO AVULSO: quem pagou e nao e cliente cadastrado. */
+  clienteId: string | null;
+  clienteNome: string | null;
   produtoId: string;
   produtoNome: string;
   quantidade: number;
@@ -1240,8 +1304,10 @@ export async function listarFormasDePagamento(opcoes?: {
  * "estoque de expresso" nao existe. O consumo dele e registrado do mesmo
  * jeito — precisa entrar na cobranca quando for cobrado —, mas sem movimento.
  */
-export async function lancarConsumo(entrada: {
-  clienteId: string;
+/** O que descreve um consumo, nas duas portas: lancar e corrigir. */
+export type DadosPedidosDoConsumo = {
+  /** Nulo e o LANCAMENTO AVULSO, que obriga "pago na hora". */
+  clienteId: string | null;
   produtoId: string;
   quantidade: number;
   /** "AAAA-MM-DD", o dia da FICHA. */
@@ -1251,54 +1317,72 @@ export async function lancarConsumo(entrada: {
   salaId?: string | null;
   momento: MomentoDoPagamento;
   formaPagamentoId?: string | null;
-  usuarioId?: string | null;
   /** Para teste: o "hoje" usado na conferência de data futura. */
   agora?: Date;
-}): Promise<Resultado<ConsumoLancado>> {
+};
+
+/** O consumo ja conferido, pronto para gravar. */
+export type ConsumoConferido = {
+  produto: {
+    id: string;
+    nome: string;
+    /** Em reais, com duas casas. */
+    preco: string;
+    controle: TipoDeControle;
+  };
+  cliente: { id: string; nome: string } | null;
+  quantidade: number;
+  quando: Date;
+  salaId: string | null;
+  momento: MomentoDoPagamento;
+  formaPagamentoId: string | null;
+};
+
+/**
+ * Quantidade, dia e hora: o que da para recusar sem tocar no banco.
+ *
+ * "Consumo de amanha nao existe" entra aqui porque a ficha e SEMPRE do
+ * passado — a recepcionista le o papel no dia seguinte.
+ */
+function recusaDoFormato(entrada: DadosPedidosDoConsumo): Falha | null {
   if (!Number.isInteger(entrada.quantidade) || entrada.quantidade <= 0) {
     return {
-      ok: false,
-      falha: {
-        motivo: "A quantidade precisa ser um número inteiro maior que zero.",
-        codigo: "QUANTIDADE_INVALIDA",
-      },
+      motivo: "A quantidade precisa ser um número inteiro maior que zero.",
+      codigo: "QUANTIDADE_INVALIDA",
     };
   }
 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(entrada.dia)) {
-    return {
-      ok: false,
-      falha: { motivo: "Informe o dia do consumo.", codigo: "DIA_INVALIDO" },
-    };
+    return { motivo: "Informe o dia do consumo.", codigo: "DIA_INVALIDO" };
   }
 
   if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(entrada.hora)) {
-    return {
-      ok: false,
-      falha: { motivo: "Informe a hora como 09:40.", codigo: "HORA_INVALIDA" },
-    };
+    return { motivo: "Informe a hora como 09:40.", codigo: "HORA_INVALIDA" };
   }
 
   const quando = instanteDe(entrada.dia as DataLocal, entrada.hora);
-  const agora = entrada.agora ?? new Date();
 
-  // Consumo de amanha nao existe. A ficha e sempre do passado.
-  if (quando > agora) {
+  if (quando > (entrada.agora ?? new Date())) {
     return {
-      ok: false,
-      falha: {
-        motivo: "Não dá para lançar um consumo que ainda não aconteceu.",
-        codigo: "DIA_NO_FUTURO",
-      },
+      motivo: "Não dá para lançar um consumo que ainda não aconteceu.",
+      codigo: "DIA_NO_FUTURO",
     };
   }
 
+  return null;
+}
+
+/** O produto existe e esta ligado? Devolve ja no formato que vai gravado. */
+async function produtoDoConsumo(
+  produtoId: string,
+  jaEra: boolean,
+): Promise<Resultado<ConsumoConferido["produto"]>> {
   const produto = await prisma.produto.findUnique({
-    where: { id: entrada.produtoId },
+    where: { id: produtoId },
     select: { id: true, nome: true, preco: true, ativo: true, controle: true },
   });
 
-  if (!produto || !produto.ativo) {
+  if (!produto || (!produto.ativo && !jaEra)) {
     return {
       ok: false,
       falha: {
@@ -1308,29 +1392,125 @@ export async function lancarConsumo(entrada: {
     };
   }
 
-  const cliente = await prisma.cliente.findUnique({
-    where: { id: entrada.clienteId },
-    select: { id: true, nome: true, ativo: true },
-  });
+  return {
+    ok: true,
+    dados: {
+      id: produto.id,
+      nome: produto.nome,
+      preco: produto.preco.toFixed(2),
+      controle: produto.controle,
+    },
+  };
+}
 
-  if (!cliente || !cliente.ativo) {
-    return {
-      ok: false,
-      falha: {
-        motivo: "Cliente não encontrado ou desligado.",
-        codigo: "NAO_ENCONTRADO",
-      },
-    };
+type JaTinha = {
+  produtoId?: string;
+  clienteId?: string | null;
+  formaPagamentoId?: string | null;
+};
+
+/** O produto e o cliente, os dois conferidos no banco. */
+async function produtoECliente(
+  entrada: DadosPedidosDoConsumo,
+  jaTinha: JaTinha,
+): Promise<Resultado<Pick<ConsumoConferido, "produto" | "cliente">>> {
+  const produto = await produtoDoConsumo(
+    entrada.produtoId,
+    entrada.produtoId === jaTinha.produtoId,
+  );
+
+  if (!produto.ok) {
+    return produto;
   }
 
-  // A FORMA DE PAGAMENTO SO EXISTE NO "NA_HORA".
-  //
-  // No NA_MENSALIDADE ainda nao foi pago: gravar uma forma ali seria dizer
-  // que aconteceu algo que nao aconteceu, e o relatorio de formas passaria a
-  // contar dinheiro que ninguem recebeu. O banco tambem recusa.
+  const cliente = await clienteDoConsumo(
+    entrada.clienteId,
+    entrada.clienteId === jaTinha.clienteId,
+  );
+
+  return cliente.ok
+    ? { ok: true, dados: { produto: produto.dados, cliente: cliente.dados } }
+    : cliente;
+}
+
+/**
+ * AS REGRAS DO CONSUMO, NUM LUGAR SO.
+ *
+ * Usada por "lancarConsumo" e por "editarConsumo". Escritas duas vezes, as
+ * duas listas de conferencia iam divergir — bastaria uma esquecer o produto
+ * desligado, ou a hora no futuro, para a correcao aceitar o que o lancamento
+ * recusa. E a porta que erra seria justamente a menos usada, entao ninguem
+ * notaria.
+ *
+ * O AVULSO OBRIGA "PAGO NA HORA". Um avulso "na mensalidade" nao teria DE QUEM
+ * cobrar: nao entraria em demonstrativo nenhum (eles sao por cliente) nem no
+ * caixa (que so le o NA_HORA). O dinheiro sumiria dos dois lugares e a linha
+ * continuaria parecendo certa na tela do emporio. O banco tambem recusa, pela
+ * trava "consumo_avulso_paga_na_hora".
+ *
+ * A FORMA DE PAGAMENTO SO EXISTE NO "NA_HORA". No NA_MENSALIDADE ainda nao foi
+ * pago: gravar uma forma ali seria dizer que aconteceu algo que nao aconteceu,
+ * e o relatorio de formas passaria a contar dinheiro que ninguem recebeu. O
+ * banco tambem recusa.
+ */
+export async function conferirDadosDoConsumo(
+  entrada: DadosPedidosDoConsumo,
+  /**
+   * SO NA CORRECAO: o que o lancamento ja tinha. Vale mesmo desligado depois.
+   */
+  jaTinha: JaTinha = {},
+): Promise<Resultado<ConsumoConferido>> {
+  const torto = recusaDoFormato(entrada);
+
+  if (torto) {
+    return { ok: false, falha: torto };
+  }
+
+  const quando = instanteDe(entrada.dia as DataLocal, entrada.hora);
+
+  const ligados = await produtoECliente(entrada, jaTinha);
+
+  if (!ligados.ok) {
+    return ligados;
+  }
+
+  const { produto, cliente } = ligados.dados;
+
+  if (!cliente && entrada.momento !== MomentoDoPagamento.NA_HORA) {
+    return { ok: false, falha: FALHA_AVULSO_NA_MENSALIDADE };
+  }
+
   const naHora = entrada.momento === MomentoDoPagamento.NA_HORA;
   const formaPagamentoId = naHora ? (entrada.formaPagamentoId ?? null) : null;
 
+  const recusa = await recusaDaFormaOuDaSala(
+    formaPagamentoId === jaTinha.formaPagamentoId ? null : formaPagamentoId,
+    entrada.salaId,
+  );
+
+  if (recusa) {
+    return { ok: false, falha: recusa };
+  }
+
+  return {
+    ok: true,
+    dados: {
+      produto,
+      cliente,
+      quantidade: entrada.quantidade,
+      quando,
+      salaId: entrada.salaId ?? null,
+      momento: entrada.momento,
+      formaPagamentoId,
+    },
+  };
+}
+
+/** A forma de pagamento e a sala existem e estao ligadas? */
+async function recusaDaFormaOuDaSala(
+  formaPagamentoId: string | null,
+  salaId: string | null | undefined,
+): Promise<Falha | null> {
   if (formaPagamentoId) {
     const forma = await prisma.formaDePagamento.findUnique({
       where: { id: formaPagamentoId },
@@ -1339,48 +1519,72 @@ export async function lancarConsumo(entrada: {
 
     if (!forma?.ativa) {
       return {
-        ok: false,
-        falha: {
-          motivo: "Forma de pagamento não encontrada ou desligada.",
-          codigo: "NAO_ENCONTRADO",
-        },
+        motivo: "Forma de pagamento não encontrada ou desligada.",
+        codigo: "NAO_ENCONTRADO",
       };
     }
   }
 
-  if (entrada.salaId) {
+  if (salaId) {
     const sala = await prisma.sala.findUnique({
-      where: { id: entrada.salaId },
+      where: { id: salaId },
       select: { id: true },
     });
 
     if (!sala) {
-      return {
-        ok: false,
-        falha: { motivo: "Sala não encontrada.", codigo: "NAO_ENCONTRADO" },
-      };
+      return { motivo: "Sala não encontrada.", codigo: "NAO_ENCONTRADO" };
     }
   }
 
-  // O VALOR E CALCULADO AQUI, NUNCA RECEBIDO DA TELA. Aceitar o total de
-  // quem chama devolveria o problema que esta funcao veio resolver: um numero
-  // digitado que ninguem confere.
-  const precoUnitario = produto.preco;
-  const valorCentavos = Math.round(Number(precoUnitario) * 100) * entrada.quantidade;
+  return null;
+}
 
-  const gravado = await prisma.$transaction(async (tx) => {
+export async function lancarConsumo(
+  entrada: DadosPedidosDoConsumo & { usuarioId?: string | null },
+): Promise<Resultado<ConsumoLancado>> {
+  const conferido = await conferirDadosDoConsumo(entrada);
+
+  if (!conferido.ok) {
+    return conferido;
+  }
+
+  const gravado = await gravarOConsumo(
+    conferido.dados,
+    entrada.usuarioId ?? null,
+  );
+
+  if (conferido.dados.momento === MomentoDoPagamento.NA_HORA) {
+    await refazerOCaixaDoDia(entrada.dia);
+  }
+
+  return { ok: true, dados: paraTelaOConsumo(gravado) };
+}
+
+/**
+ * O consumo e a baixa no estoque, na mesma transacao.
+ *
+ * O VALOR E CALCULADO AQUI, NUNCA RECEBIDO DA TELA. Aceitar o total de quem
+ * chama devolveria o problema que esta funcao veio resolver: um numero
+ * digitado que ninguem confere.
+ *
+ * A BAIXA e o que permite a contagem conferir depois. Cafe fica de fora:
+ * contador nao tem estoque. E ela guarda o PONTEIRO PARA O CONSUMO, sem o qual
+ * o botao de editar na linha do extrato teria de adivinhar o que corrigir.
+ */
+async function gravarOConsumo(dados: ConsumoConferido, criadoPorId: string | null) {
+  const { produto, cliente, quando, ...resto } = dados;
+  const centavos = Math.round(Number(produto.preco) * 100) * dados.quantidade;
+
+  return prisma.$transaction(async (tx) => {
     const consumo = await tx.consumoDoEmporio.create({
       data: {
-        clienteId: cliente.id,
+        ...resto,
+        clienteId: cliente?.id ?? null,
         produtoId: produto.id,
-        quantidade: entrada.quantidade,
-        precoUnitario,
-        valor: (valorCentavos / 100).toFixed(2),
+        precoUnitario: produto.preco,
+        valor: (centavos / 100).toFixed(2),
         consumidoEm: quando,
-        salaId: entrada.salaId ?? null,
-        momento: entrada.momento,
-        formaPagamentoId,
-        criadoPorId: entrada.usuarioId ?? null,
+        criadoPorId,
       },
       include: {
         cliente: { select: { nome: true } },
@@ -1391,75 +1595,71 @@ export async function lancarConsumo(entrada: {
       },
     });
 
-    // A BAIXA NO ESTOQUE, que e o que permite a contagem conferir depois.
-    // Cafe fica de fora: contador nao tem estoque.
     if (produto.controle === TipoDeControle.ESTOQUE) {
       await tx.movimentoDeEstoque.create({
         data: {
           produtoId: produto.id,
           tipo: TipoMovimentoEstoque.VENDA,
-          quantidade: -entrada.quantidade,
-          motivo: `Consumo de ${cliente.nome}`,
-          criadoPorId: entrada.usuarioId ?? null,
+          quantidade: -dados.quantidade,
+          motivo: motivoDaVenda(cliente?.nome ?? null),
+          consumoId: consumo.id,
+          criadoPorId,
         },
       });
     }
 
     return consumo;
   });
+}
 
-  /*
-   * O CAIXA DO DIA SE REFAZ, fora da transacao e de proposito.
-   *
-   * O consumo pago na hora e dinheiro que JA entrou, e por isso ele vira uma
-   * linha no financeiro — uma por dia e por forma de pagamento, nao uma por
-   * barrinha. Ver "sincronizarEmporioDoDia".
-   *
-   * POR QUE FORA DA TRANSACAO, E POR QUE A FALHA E ENGOLIDA: o consumo e a
-   * verdade (esta escrito na ficha da parede) e a linha do caixa e derivada
-   * dele. Derrubar o lancamento do consumo porque a linha derivada falhou
-   * faria a recepcionista perder o que digitou, com a ficha na mao.
-   *
-   * O DESENHO SE AUTOCORRIGE: a sincronizacao RECALCULA o dia inteiro, entao o
-   * proximo consumo daquele dia refaz a linha que faltou. O risco que sobra e
-   * o dia com UM consumo so cuja sincronizacao falhou — ele fica fora do caixa
-   * ate alguem lancar outro consumo no mesmo dia. Em troca, nenhum consumo e
-   * perdido, que e o lado certo de errar.
-   *
-   * NA_MENSALIDADE NAO ENTRA: ele vai no demonstrativo, e cobrar no caixa
-   * tambem seria cobrar duas vezes pela mesma barrinha. Quem filtra e a
-   * propria sincronizacao.
-   */
-  if (entrada.momento === MomentoDoPagamento.NA_HORA) {
-    try {
-      /*
-       * SEM OPERADOR, de proposito: a linha do caixa nao foi lancada por uma
-       * pessoa, foi derivada do consumo. Quem digitou esta gravado no CONSUMO,
-       * que e onde a pergunta "quem lancou isso?" tem resposta. Pôr um nome
-       * aqui faria parecer que alguem lancou a linha a mao — e ela diria uma
-       * coisa que a tela do financeiro usa para decidir se da para corrigir.
-       */
-      await sincronizarEmporioDoDia(entrada.dia, null);
-    } catch {
-      // Ver o comentario acima: o consumo esta salvo, e o dia se refaz no
-      // proximo lancamento.
-    }
+/**
+ * O CAIXA DO DIA SE REFAZ, fora da transacao e de proposito.
+ *
+ * O consumo pago na hora e dinheiro que JA entrou, e por isso ele vira uma
+ * linha no financeiro — uma por dia e por forma de pagamento, nao uma por
+ * barrinha. Ver "sincronizarEmporioDoDia".
+ *
+ * POR QUE FORA DA TRANSACAO, E POR QUE A FALHA E ENGOLIDA: o consumo e a
+ * verdade (esta escrito na ficha da parede) e a linha do caixa e derivada
+ * dele. Derrubar o lancamento do consumo porque a linha derivada falhou faria
+ * a recepcionista perder o que digitou, com a ficha na mao.
+ *
+ * O DESENHO SE AUTOCORRIGE: a sincronizacao RECALCULA o dia inteiro, entao o
+ * proximo consumo daquele dia refaz a linha que faltou. O risco que sobra e o
+ * dia com UM consumo so cuja sincronizacao falhou — ele fica fora do caixa ate
+ * alguem lancar outro consumo no mesmo dia. Em troca, nenhum consumo e
+ * perdido, que e o lado certo de errar.
+ *
+ * (Na CORRECAO de um consumo o aviso vai para a tela, e nao fica engolido: ali
+ * a equipe esta olhando o resultado, e o caixa pode ter ficado com o valor
+ * velho. Ver "editarConsumo".)
+ *
+ * SEM OPERADOR, de proposito: a linha do caixa nao foi lancada por uma pessoa,
+ * foi derivada do consumo. Quem digitou esta gravado no CONSUMO, que e onde a
+ * pergunta "quem lancou isso?" tem resposta. Pôr um nome aqui faria parecer
+ * que alguem lancou a linha a mao — e e justamente isso que a tela do
+ * financeiro usa para decidir se da para corrigir.
+ */
+async function refazerOCaixaDoDia(dia: string): Promise<void> {
+  try {
+    await sincronizarEmporioDoDia(dia, null);
+  } catch {
+    // Ver o comentario acima: o consumo esta salvo, e o dia se refaz no
+    // proximo lancamento.
   }
-
-  return { ok: true, dados: paraTelaOConsumo(gravado) };
 }
 
 /** Monta o consumo como a tela espera. */
 function paraTelaOConsumo(consumo: {
   id: string;
-  clienteId: string;
+  clienteId: string | null;
   produtoId: string;
   quantidade: number;
   precoUnitario: { toFixed: (casas: number) => string };
   valor: { toFixed: (casas: number) => string };
   consumidoEm: Date;
   momento: MomentoDoPagamento;
-  cliente: { nome: string };
+  cliente: { nome: string } | null;
   produto: { nome: string };
   sala: { nome: string } | null;
   formaPagamento: { nome: string } | null;
@@ -1468,7 +1668,7 @@ function paraTelaOConsumo(consumo: {
   return {
     id: consumo.id,
     clienteId: consumo.clienteId,
-    clienteNome: consumo.cliente.nome,
+    clienteNome: consumo.cliente?.nome ?? null,
     produtoId: consumo.produtoId,
     produtoNome: consumo.produto.nome,
     quantidade: consumo.quantidade,

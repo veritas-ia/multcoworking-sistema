@@ -7,6 +7,7 @@ import type {
   CategoriaDoProduto,
   ClienteParaEscolher,
   ConsumoLancado,
+  ConsumoParaCorrigir,
   ContagemGravada,
   FormaDePagamento,
   LinhaParaContar,
@@ -262,8 +263,18 @@ export function buscarConsumos(entrada: {
  * o servidor. Mandar o total daqui devolveria o problema que este lancamento
  * veio resolver — um numero digitado que ninguem confere.
  */
-export function lancarConsumo(entrada: {
-  clienteId: string;
+export function lancarConsumo(
+  entrada: DadosDoConsumo,
+): Promise<{ consumo: ConsumoLancado }> {
+  return pedir("/api/admin/emporio/consumos", {
+    method: "POST",
+    body: JSON.stringify(entrada),
+  });
+}
+
+export type DadosDoConsumo = {
+  /** Nulo e o lancamento avulso. */
+  clienteId: string | null;
   produtoId: string;
   quantidade: number;
   /** O dia e a hora do PAPEL, nao os do lancamento. */
@@ -272,9 +283,45 @@ export function lancarConsumo(entrada: {
   salaId?: string | null;
   momento: MomentoDoPagamento;
   formaPagamentoId?: string | null;
-}): Promise<{ consumo: ConsumoLancado }> {
-  return pedir("/api/admin/emporio/consumos", {
-    method: "POST",
+};
+
+/** O consumo inteiro, para abrir o formulario de correcao. */
+export function buscarConsumo(id: string): Promise<{
+  consumo: ConsumoParaCorrigir;
+  formasDePagamento: FormaDePagamento[];
+}> {
+  return pedir(`/api/admin/emporio/consumos/${id}`);
+}
+
+/** Corrige o consumo; estoque e caixa acompanham no servidor. */
+export function corrigirConsumo(
+  id: string,
+  entrada: DadosDoConsumo,
+): Promise<{ consumo: ConsumoLancado; avisoDoCaixa: string | null }> {
+  return pedir(`/api/admin/emporio/consumos/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(entrada),
+  });
+}
+
+/** Apaga o consumo. O motivo fica no Historico de acoes. */
+export function apagarConsumo(
+  id: string,
+  motivo: string,
+): Promise<{ avisoDoCaixa: string | null }> {
+  return pedir(`/api/admin/emporio/consumos/${id}`, {
+    method: "DELETE",
+    body: JSON.stringify({ motivo }),
+  });
+}
+
+/** Corrige uma reposicao ou perda. A quantidade vai sempre positiva. */
+export function corrigirMovimento(
+  id: string,
+  entrada: { produtoId: string; quantidade: number; motivo: string | null },
+): Promise<{ estoque: number }> {
+  return pedir(`/api/admin/emporio/movimentos/${id}`, {
+    method: "PATCH",
     body: JSON.stringify(entrada),
   });
 }

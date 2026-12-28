@@ -30,7 +30,7 @@ const CONTEUDOS: Record<AbaDoEmporio, (hoje: string) => ReactNode> = {
   lancar: (hoje) => <AbaDeLancamento hoje={hoje} />,
   contagem: (hoje) => <AbaDeContagem hoje={hoje} />,
   produtos: () => <AbaDeProdutos />,
-  movimentos: () => <AbaDeMovimentos />,
+  movimentos: (hoje) => <AbaDeMovimentos hoje={hoje} />,
 };
 
 /**

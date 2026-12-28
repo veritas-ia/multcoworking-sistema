@@ -173,6 +173,21 @@ enum TipoDeAcao {
   /// obrigatorio: daqui a seis meses ninguem lembra por que aquela cliente nao
   /// foi cobrada, e sem explicacao a proxima pessoa acha que o sistema errou.
   COBRANCA_CANCELAMENTO_DISPENSADA
+
+  /// Um consumo do emporio foi corrigido: produto, cliente, dia, hora,
+  /// quantidade, sala ou a forma de fechar. SEM motivo obrigatorio — o
+  /// antes-e-depois ja esta nos dados, e pedir texto a cada clique faria a
+  /// equipe escrever "a" para passar da tela.
+  CONSUMO_EDITADO
+
+  /// Um consumo do emporio deixou de existir (lancamento duplicado, ou da
+  /// pessoa errada). Com MOTIVO OBRIGATORIO: aqui o registro e a unica prova
+  /// de que ele existiu, e a baixa no estoque some junto, em cascata.
+  CONSUMO_EXCLUIDO
+
+  /// Uma reposicao ou perda foi corrigida (chegaram 12 aguas e alguem digitou
+  /// 21). Nao mexe em dinheiro nenhum: so no estoque.
+  MOVIMENTO_EDITADO
 }
 
 enum TipoOcupacao {
@@ -276,14 +291,14 @@ model HorarioFuncionamento {
 }
 
 model Usuario {
-  id        String  @id @default(uuid(7))
-  nome      String
+  id               String  @id @default(uuid(7))
+  nome             String
   /// Nome de login do painel. Sem e-mail no MVP (decisao do CLAUDE.md).
-  usuario   String  @unique
-  senhaHash String  @map("senha_hash")
+  usuario          String  @unique
+  senhaHash        String  @map("senha_hash")
   /// Desligado nao entra mais no painel, mas continua aparecendo como autor
   /// dos bloqueios e feriados que criou (Fase 11).
-  ativo     Boolean @default(true)
+  ativo            Boolean @default(true)
   /// VE A PARTE FINANCEIRA? (17/11/2026, pedido dos donos do coworking.)
   ///
   /// Dois niveis, e so dois: acesso total, ou tudo MENOS o Financeiro. Um
@@ -416,11 +431,11 @@ model FichaDaEmpresa {
 
   /// O nome formal do contrato. "empresas.nome" continua sendo o nome curto
   /// que a equipe e o cliente veem na lista do site.
-  razaoSocial        String? @map("razao_social")
+  razaoSocial       String? @map("razao_social")
   /// So os 14 digitos. O banco confere o tamanho; os digitos verificadores
   /// sao conferidos na aplicacao (`cnpjValido`), que sabe fazer a conta.
-  cnpj               String?
-  inscricaoEstadual  String? @map("inscricao_estadual")
+  cnpj              String?
+  inscricaoEstadual String? @map("inscricao_estadual")
 
   endereco String?
   numero   String?
@@ -449,9 +464,9 @@ model FichaDaEmpresa {
   /// CONTATO, e nao identidade. O telefone da reserva agrupa o cliente e
   /// recebe as mensagens, por isso exige celular de 9 digitos; estes sao
   /// recados escritos no papel — o fixo tem 8 digitos e seria recusado la.
-  celular     String?
+  celular      String?
   telefoneFixo String? @map("telefone_fixo")
-  email       String?
+  email        String?
 
   observacoes String?
 
@@ -557,10 +572,10 @@ model FichaDoCliente {
   cliente   Cliente @relation(fields: [clienteId], references: [id], onDelete: Cascade)
 
   /// So os 11 digitos. Os digitos verificadores sao conferidos na aplicacao.
-  cpf          String?
-  rg           String?
+  cpf           String?
+  rg            String?
   nacionalidade String?
-  estadoCivil  String? @map("estado_civil")
+  estadoCivil   String? @map("estado_civil")
 
   /// "PROFISSAO" do papel: o oficio da pessoa, escrito a mao.
   ///
@@ -1168,6 +1183,24 @@ model MovimentoDeEstoque {
   /// estoque foi corrigido, e sem explicacao a proxima pessoa corrige de novo.
   motivo String?
 
+  /// DE QUAL CONSUMO esta baixa veio (28/12/2026). So existe no tipo VENDA.
+  ///
+  /// POR QUE PRECISOU EXISTIR: o botao de "editar" na linha do extrato tem de
+  /// saber qual consumo corrigir. Sem o ponteiro ele teria de adivinhar por
+  /// produto e horario, e editar o consumo errado mexeria no dinheiro de outra
+  /// pessoa sem ninguem desconfiar.
+  ///
+  /// UNICO: um consumo gera no maximo UMA baixa. Sem a trava, um erro na
+  /// edicao criaria uma segunda ao lado da primeira, o estoque cairia em dobro
+  /// e as duas linhas continuariam parecendo certas.
+  ///
+  /// EM CASCATA: apagar um consumo lancado por engano tem de DEVOLVER a
+  /// unidade ao estoque, e aqui o estoque e a soma dos movimentos. Sem a
+  /// cascata a baixa ficaria de pe para sempre. A prova de que o consumo
+  /// existiu fica em "acoes_registradas".
+  consumoId String?           @unique @map("consumo_id")
+  consumo   ConsumoDoEmporio? @relation(fields: [consumoId], references: [id], onDelete: Cascade)
+
   /// Quem lancou. Nulo quando o usuario do painel foi desligado depois.
   criadoPorId String?  @map("criado_por_id")
   criadoPor   Usuario? @relation(fields: [criadoPorId], references: [id])
@@ -1368,8 +1401,18 @@ model ConsumoDoEmporio {
   /// que sem ninguem perguntar: "pego o sobrenome para nao ficar tipo Matheus
   /// da Toca, Matheus Vitullo". Nome solto aqui recriaria a bagunca dos 44
   /// nomes dentro do emporio.
-  clienteId String  @map("cliente_id")
-  cliente   Cliente @relation(fields: [clienteId], references: [id])
+  ///
+  /// VAZIO E O LANCAMENTO AVULSO (28/12/2026): quem pagou no Pix e nao e
+  /// cliente recorrente. O avulso OBRIGA "pago na hora" — ver a trava
+  /// "consumo_avulso_paga_na_hora": na mensalidade nao haveria de quem cobrar.
+  ///
+  /// O "onDelete: Restrict" fica ESCRITO porque a coluna virou opcional, e o
+  /// padrao do Prisma para relacao opcional e SET NULL. Sem declarar, a
+  /// proxima "prisma migrate dev" geraria sozinha um rebaixamento da chave, e
+  /// apagar um cliente deixaria os consumos dele de pe sem dono. E a mesma
+  /// armadilha das 12 chaves do alinhamento de 08/12/2026.
+  clienteId String?  @map("cliente_id")
+  cliente   Cliente? @relation(fields: [clienteId], references: [id], onDelete: Restrict)
 
   produtoId String  @map("produto_id")
   produto   Produto @relation(fields: [produtoId], references: [id])
@@ -1403,6 +1446,12 @@ model ConsumoDoEmporio {
   criadoPorId String?  @map("criado_por_id")
   criadoPor   Usuario? @relation(fields: [criadoPorId], references: [id])
   criadoEm    DateTime @default(now()) @map("criado_em") @db.Timestamptz(3)
+
+  /// A BAIXA NO ESTOQUE que este consumo gerou, quando ele gerou uma.
+  ///
+  /// Nao existe no cafe (controle por CONTADOR nao tem estoque), e pode faltar
+  /// em consumo antigo que a migracao nao conseguiu religar sem ambiguidade.
+  movimento MovimentoDeEstoque?
 
   @@index([clienteId, consumidoEm])
   @@index([consumidoEm])

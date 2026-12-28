@@ -863,6 +863,22 @@ export function enderecoDoAnexo(id: string, anexoId: string): string {
   return `/api/admin/cadastro-clientes/${id}/anexos/${anexoId}`;
 }
 
+export type AcaoDeTelefone =
+  | { acao: "acrescentar"; telefone: string }
+  | { acao: "corrigir"; telefone: string; novo: string }
+  | { acao: "tirar"; telefone: string };
+
+/** Acrescenta, corrige ou tira um telefone do cadastro. */
+export function mexerNoTelefone(
+  id: string,
+  acao: AcaoDeTelefone,
+): Promise<{ mensagem: string }> {
+  return pedir(`/api/admin/cadastro-clientes/${id}/telefones`, {
+    method: "POST",
+    body: JSON.stringify(acao),
+  });
+}
+
 export function separarTelefone(
   telefone: string,
   nome: string,
@@ -893,7 +909,21 @@ export function vincularClienteAEmpresa(
 /** Uma ação do histórico, como a tela mostra. */
 export type AcaoNaTela = {
   id: string;
-  tipo: "RESERVA_EXCLUIDA" | "RESERVA_STATUS_ALTERADO";
+  /**
+   * Os tipos que o servidor manda. A TELA NAO LE ESTE CAMPO — ela mostra o
+   * "resumo", que ja vem pronto e congelado. Ele esta aqui porque chega no
+   * JSON, e uma lista que mente sobre o que chega convida o proximo leitor a
+   * confiar nela: ate 28/12/2026 ela listava dois de seis.
+   */
+  tipo:
+    | "RESERVA_EXCLUIDA"
+    | "RESERVA_STATUS_ALTERADO"
+    | "RECEBIMENTO_DESFEITO"
+    | "COBRANCA_CANCELAMENTO_DISPENSADA"
+    | "LANCAMENTO_EXCLUIDO"
+    | "CONSUMO_EDITADO"
+    | "CONSUMO_EXCLUIDO"
+    | "MOVIMENTO_EDITADO";
   /** A frase pronta, congelada no momento da ação. */
   resumo: string;
   motivo: string | null;

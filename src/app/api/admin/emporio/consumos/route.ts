@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { z } from "zod";
 
 import { lerCorpo, respostaErro } from "@/lib/api";
 import {
@@ -11,11 +10,10 @@ import {
 } from "@/lib/emporio";
 
 import { operadorDaRequisicao } from "../../operador";
+import { CorpoDoConsumo, DIA } from "../corpo-do-consumo";
 import { statusDoEmporio } from "../status";
 
 export const dynamic = "force-dynamic";
-
-const DIA = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * GET /api/admin/emporio/consumos — o que foi lancado no periodo.
@@ -60,32 +58,6 @@ export async function GET(requisicao: NextRequest): Promise<NextResponse> {
   });
 }
 
-/**
- * O que a tela manda.
- *
- * REPARE NO QUE NAO ESTA AQUI: o VALOR. Ele e calculado no servidor, a partir
- * do preco do produto. Aceitar o total de quem chama devolveria exatamente o
- * problema que este lancamento veio resolver — um numero digitado que ninguem
- * confere.
- */
-const Novo = z.object({
-  /** O CADASTRO, nunca um nome digitado. */
-  clienteId: z.string().min(1, "Escolha o cliente."),
-  produtoId: z.string().min(1, "Escolha o produto."),
-  quantidade: z.number().int().positive("A quantidade precisa ser maior que zero."),
-  /** O dia da FICHA, não o do lançamento. */
-  dia: z.string().regex(DIA, "Use a data no formato AAAA-MM-DD."),
-  hora: z
-    .string()
-    .regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, "Use a hora como 09:40."),
-  salaId: z.string().min(1).nullish(),
-  momento: z.enum([
-    MomentoDoPagamento.NA_HORA,
-    MomentoDoPagamento.NA_MENSALIDADE,
-  ]),
-  formaPagamentoId: z.string().min(1).nullish(),
-});
-
 /** POST /api/admin/emporio/consumos — lança uma linha da ficha. */
 export async function POST(requisicao: NextRequest): Promise<NextResponse> {
   const operador = await operadorDaRequisicao(requisicao);
@@ -94,7 +66,7 @@ export async function POST(requisicao: NextRequest): Promise<NextResponse> {
     return respostaErro(401, "Faça login no painel para continuar.", "SEM_SESSAO_ADMIN");
   }
 
-  const corpo = Novo.safeParse(await lerCorpo(requisicao));
+  const corpo = CorpoDoConsumo.safeParse(await lerCorpo(requisicao));
 
   if (!corpo.success) {
     return respostaErro(400, corpo.error.issues[0]?.message ?? "Pedido inválido.");

@@ -3935,13 +3935,20 @@ número é colado em **Configurações → Mensagens**, mesma mecânica da chave
   e nomes de clientes escritos dentro, e está neste mesmo repositório público. Não foi
   mexido agora (apagar não tira do histórico), mas o Luã precisa saber.
 
-#### SEM VARIÁVEL DE AMBIENTE NOVA, de propósito
-A `veritascs` está no **mesmo servidor Evolution, com a mesma chave de API** — conferido
-por `/instance/fetchInstances`. Então o nome da instância virou **configuração no banco**,
-e não variável de ambiente: variável nova teria de ser preenchida à mão no EasyPanel de
-cada serviço, e esquecer uma **não daria erro nenhum** — o aviso simplesmente não sairia.
-A tela recusa salvar a **mesma** instância que o sistema usa para o cliente, pelo motivo
-do quadro acima.
+#### A CREDENCIAL DO AVISO É OUTRA (corrigido em 21/12/2026)
+**Aqui estava escrito que não precisava de chave nova, por ser "o mesmo servidor, a mesma
+chave". Está errado:** a `EVOLUTION_API_KEY` do sistema é a senha **só da linha
+`multcoworking`**, e pela `veritascs` ela recebe 401. A conferência que "provou" o contrário
+usou a chave global, de dentro do Evolution — não testava o que dizia testar.
+- O aviso procura a credencial nesta ordem: variável `EVOLUTION_AVISO_API_KEY`, chave
+  `avisoWhatsappChave` em `configuracoes`, e a do sistema.
+- **A falha do aviso aparece no log** (`[rotinas] aviso de WhatsApp: aviso falhou…`). Antes só
+  o sucesso era escrito, e o 401 passou calado.
+- Salvar a linha do aviso no painel **pergunta ao Evolution e recusa** se a credencial não valer.
+- **PENDENTE em 28/12/2026:** a credencial ainda não foi gravada em produção. Até lá o aviso
+  **não sai sozinho**; só a faixa do painel funciona.
+- A tela recusa salvar a **mesma** instância que o sistema usa para o cliente, pelo motivo do
+  quadro acima.
 
 #### O QUE ELE NÃO FAZ, dito por inteiro
 - **Não funciona se o servidor Evolution inteiro cair.** Aviso que depende da coisa
@@ -3983,6 +3990,52 @@ de complexidade do projeto — e o quinto repetiria o mesmo. Agora cada campo é
 numa tabela de `(valor, quem grava)`. O comportamento é o mesmo: a tela manda **um campo
 por vez**, e exigir todos faria quem salvasse a chave Pix regravar por cima um link velho
 que estava na tela.
+
+### Corrigir lançamento, avulso e telefone no cartão (28/12/2026)
+
+> Três pedidos do dono do coworking. Fecha a pendência 2 da revisão de 01/12 ("consumo
+> lançado errado não se corrige nem se apaga"). Direto na `main`, por decisão do Luã.
+
+#### Editar e apagar no empório
+- **Um consumo são TRÊS coisas amarradas:** ele, a baixa no estoque e a linha do caixa do dia.
+  `src/lib/emporio-correcao.ts` mexe sempre nas três. Corrigir só uma não dá erro: as telas
+  discordam caladas.
+- **`movimentos_estoque.consumo_id`** (único, em cascata) liga a baixa ao consumo. A migração
+  religou só o que era 1 para 1; em produção, os 17 de 17.
+- **O preço congelado é mantido** ao corrigir hora ou quantidade. **Trocando o produto**, vale o
+  preço de hoje do novo. A tela diz qual dos dois está valendo.
+- **Apagar exige motivo** (é a única prova de que existiu); editar não, porque o antes e o depois
+  ficam no Histórico de ações. As duas ações são visíveis para a recepção.
+- **Reposição e perda** também se editam. **AJUSTE não**: nasceu da contagem, conserta-se contando.
+- **O que já estava na linha continua valendo mesmo desligado depois**; trocar PARA algo
+  desligado é recusado.
+- **Avisos antes de salvar:** consumo já cobrado em documento enviado (da pessoa OU da empresa
+  dela) e prateleira já contada depois do lançamento.
+- O botão está em Movimentos **e** em "O que já foi lançado": café não tem estoque, então não
+  aparece em Movimentos.
+- **`sincronizarEmporioDoDia` passou a APAGAR a linha que sobra.** Só criava e atualizava: mudar
+  o dia ou a forma de pagamento deixaria o mesmo dinheiro duas vezes no caixa.
+- **NULO no SQL escapa de `NOT IN`**: a linha "sem forma anotada" sobrava no caixa. O teste pegou.
+
+#### Lançamento avulso
+- `consumos_emporio.cliente_id` aceita nulo. **Avulso é sempre "pago na hora"**, com trava no
+  banco: na mensalidade não haveria de quem cobrar.
+- É caixa de marcar, e a rota **recusa o campo ausente**: esquecer o cliente não pode virar avulso.
+- **`onDelete: Restrict` precisou ser escrito no schema**: coluna que vira opcional muda o padrão
+  do Prisma para SET NULL (mesma armadilha de 08/12). O `migrate diff` pegou.
+
+#### Nome e telefone no cartão do cliente
+- **São dois telefones:** o "Celular" da ficha é recado do papel; o do cadastro é a identidade e
+  recebe as mensagens. É este que passou a ser editável (`src/lib/telefones-do-cliente.ts`).
+- **Corrigir o número muda as reservas FUTURAS e nunca as passadas.** Os lembretes vão para o
+  telefone gravado na reserva: sem isso o cliente continuaria sem receber nada.
+- Número de outro cadastro é recusado dizendo de quem é; o de balcão também; o único não se tira.
+- **"Tirar" não é "Separar":** tirar solta o número e as reservas ficam; separar leva junto as
+  reservas daquele número para outro cadastro.
+
+#### Teste com data fixa venceu DE NOVO
+Cinco testes do aviso de WhatsApp tinham `AGORA` fixo em 21/12 e o motor só olha 48 horas:
+ficaram vermelhos sozinhos. **Se o motor usa `Date.now()`, o teste também usa.**
 
 ### O build da prévia FALHOU em silêncio, e ninguém viu por um dia (16-17/12/2026)
 

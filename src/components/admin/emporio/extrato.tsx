@@ -1,6 +1,9 @@
 "use client";
 
+import type { ReactNode } from "react";
+
 import { AvisoVazio } from "@/components/ui/avisos";
+import { Botao } from "@/components/ui/botao";
 import { cn } from "@/lib/utils";
 
 import type { MovimentoNaLista, TipoMovimentoEstoque } from "./tipos";
@@ -44,9 +47,15 @@ function quando(criadoEm: string): string {
 export function LinhaDoMovimento({
   movimento,
   produto,
+  aoEditar,
+  children,
 }: {
   movimento: MovimentoNaLista;
   produto?: string;
+  /** Ausente quando a linha nao se corrige por aqui. */
+  aoEditar?: () => void;
+  /** O formulario de correcao, aberto embaixo da propria linha. */
+  children?: ReactNode;
 }) {
   return (
     <li className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 py-3">
@@ -68,13 +77,38 @@ export function LinhaDoMovimento({
         ) : null}
         {NOME_DO_TIPO[movimento.tipo]}
         {movimento.motivo ? ` · ${movimento.motivo}` : ""}
+        {movimento.consumidoEm
+          ? ` · consumido em ${quando(movimento.consumidoEm)}`
+          : ""}
       </span>
 
-      <span className="text-sm text-text-secondary">
-        {quando(movimento.criadoEm)}
+      <LancadoEm movimento={movimento} aoEditar={aoEditar} />
+
+      {children ? <div className="w-full">{children}</div> : null}
+    </li>
+  );
+}
+
+/** O botão de editar e quando a linha foi lançada. */
+function LancadoEm({
+  movimento,
+  aoEditar,
+}: {
+  movimento: MovimentoNaLista;
+  aoEditar?: () => void;
+}) {
+  return (
+    <span className="flex items-center gap-3 text-sm text-text-secondary">
+      {aoEditar ? (
+        <Botao largura="conteudo" aparencia="texto" onClick={aoEditar}>
+          Editar
+        </Botao>
+      ) : null}
+      <span>
+        lançado em {quando(movimento.criadoEm)}
         {movimento.lancadoPor ? ` · ${movimento.lancadoPor}` : ""}
       </span>
-    </li>
+    </span>
   );
 }
 
@@ -102,11 +136,31 @@ export function ExtratoDoProduto({
   );
 }
 
+/**
+ * Quais linhas se corrigem.
+ *
+ * AJUSTE nao: ele nasceu da contagem, e se conserta contando de novo. VENDA
+ * sem consumo ligado tambem nao: e lancamento antigo que nao da para dizer de
+ * qual consumo veio.
+ */
+function daParaCorrigir(movimento: MovimentoNaLista): boolean {
+  return movimento.tipo === "VENDA"
+    ? movimento.consumoId !== null
+    : movimento.tipo !== "AJUSTE";
+}
+
 /** A lista de movimentos de TODOS os produtos, com o nome de cada um. */
 export function ExtratoDeTodos({
   movimentos,
+  editando,
+  aoEditar,
+  formulario,
 }: {
   movimentos: MovimentoDoExtratoGeral[];
+  /** O id da linha aberta para correcao. */
+  editando: string | null;
+  aoEditar: (id: string) => void;
+  formulario: (movimento: MovimentoDoExtratoGeral) => ReactNode;
 }) {
   if (movimentos.length === 0) {
     return (
@@ -123,7 +177,14 @@ export function ExtratoDeTodos({
           key={movimento.id}
           movimento={movimento}
           produto={movimento.produtoNome}
-        />
+          aoEditar={
+            daParaCorrigir(movimento) && editando !== movimento.id
+              ? () => aoEditar(movimento.id)
+              : undefined
+          }
+        >
+          {editando === movimento.id ? formulario(movimento) : null}
+        </LinhaDoMovimento>
       ))}
     </ul>
   );
